@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if ($PackageOnly) {
-        if ((Get-FileHash -LiteralPath .\dist\SkydiveMCP.exe -Algorithm SHA256).Hash -ne 'e6c9d744c373eb708404cc36ba90a1c25416719dac8b3791ab077a97c1104d25') {throw 'Use the verified v1.3.0 bridge or build from source without -PackageOnly'}
+        if ((Get-FileHash -LiteralPath .\dist\SkydiveMCP.exe -Algorithm SHA256).Hash -ne '65365cb2c9587e3cfe50a9c3667386323acbf788830ebc168eda7793193f18b9') {throw 'Use the verified v1.4.0 bridge or build from source without -PackageOnly'}
     } else {
         & .\build.ps1 -Tests:$Tests
     }
@@ -13,7 +13,7 @@ try {
         '/resource:dist\SkydiveMCP.exe,SkydiveMCP.exe','/resource:installer\content\SKILL.md,SKILL.md',
         '/resource:installer\content\skydive-policy.md,policy.md','/resource:THIRD-PARTY.txt,THIRD-PARTY.txt',
         '/resource:LICENSE,LICENSE','installer\Installation.cs','installer\Setup.cs')
-    & $csc /target:winexe /win32manifest:installer\setup.manifest /out:dist\Skydive-Codex-Setup-1.3.0.exe @flags
+    & $csc /target:winexe /win32manifest:installer\setup.manifest /out:dist\Skydive-Codex-Setup-1.4.0.exe @flags
     if($LASTEXITCODE -ne 0){throw 'Installer build failed'}
     if($Tests){
         & $csc /target:exe /main:SetupTests /out:dist\SetupTests.exe @flags qa\SetupTests.cs

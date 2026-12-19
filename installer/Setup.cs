@@ -10,8 +10,8 @@ using System.Threading;
 [assembly:AssemblyTitle("Skydive Windows MCP Setup")]
 [assembly:AssemblyCompany("kxbinger-tech")]
 [assembly:AssemblyDescription("Per-user Windows desktop bridge for Codex")]
-[assembly:AssemblyVersion("1.3.0.0")]
-[assembly:AssemblyFileVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.4.0.0")]
+[assembly:AssemblyFileVersion("1.4.0.0")]
 
 namespace SkydiveSetup {
     internal sealed class SetupForm : Form {
@@ -43,10 +43,10 @@ namespace SkydiveSetup {
             this.app=app;
             SuspendLayout();
             AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-            Font=Face(10); Text="Skydive Windows MCP   ·   1.3.0";
+            Font=Face(10); Text="Skydive Windows MCP   ·   1.4.0";
             StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;
             MaximizeBox=false;ShowIcon=false;BackColor=Color.White;ClientSize=new Size(622,523);
-            L("SKYDIVE    /    WINDOWS MCP     ·     v1.3.0",28,17,562,23,9,Accent,true);
+            L("SKYDIVE    /    WINDOWS MCP     ·     v1.4.0",28,17,562,23,9,Accent,true);
             heading=L("",27,47,568,46,18,Ink,true);
             detail=L("",29,99,562,58,10,Muted);
             L("当前用户的 Codex 目录",29,164,559,23,9,Ink,true);

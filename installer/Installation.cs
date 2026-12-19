@@ -11,7 +11,7 @@ using System.Web.Script.Serialization;
 namespace SkydiveSetup {
     // All destinations are fixed relative to the selected user's Codex home.
     internal sealed class Installation {
-        internal const string Version = "1.3.0";
+        internal const string Version = "1.4.0";
         internal readonly string Home, Exe, Config, Instructions, Skill, Notice, Record;
         internal string Backup {get; private set;}
         static readonly UTF8Encoding Utf = new UTF8Encoding(false,true);

@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.3.0.0")]
-[assembly:AssemblyFileVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.4.0.0")]
+[assembly:AssemblyFileVersion("1.4.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -38,6 +38,7 @@ namespace SkydiveBridge {
     internal static readonly object[] Tools=Make();
     static object[] Make(){
        var time=new { type="integer",minimum=10,maximum=90,description="超时秒数。超时后不自动重试。"};
+       var runTime=new { type="integer",minimum=10,maximum=120,description="普通操作 10–90 秒。draft_only 填表默认 115 秒，最多 120 秒。超时先查现状，不重发。"};
        return new[]{
           Tool("skydive_status","只读检查状态，可按完整标题定位窗口。使用 skydive_run 的 resolve_by_title 时已内置同一检查。",new{window_title=Str("可选。完整且无敏感信息的目标窗口标题。仅 target_state=matched 时可使用 target_pid。",160)},"",true),
           Tool("skydive_self_test","执行一次真实本机自测。需要用户允许 Skydive 使用可见桌面和额度。验证随机码与按钮回执。",new{timeout_sec=time,allow_uac=new{type="boolean",description="仅在用户允许弹出 Windows UAC 时用于隔离测试。"},cancel=new{type="boolean",description="用延迟操作验证取消流程。"}},"",false),
@@ -45,11 +46,12 @@ namespace SkydiveBridge {
               allow_uac=new {type="boolean",description="是否准许按需请求系统 UAC，仅作用于此任务的 Skydive 面板助手。设为 false 时不发起权限请求。"},
               finish_on_success=new {type="boolean",description="最后一段且成功后无需再操作桌面时设为 true。核验成功即释放本轮助手，检查 helper_exited。后续有操作时省略。"},
               save_receipt=new {type="boolean",description="用户要求保留回执时设为 true。仅将返回结果保存在当前用户本机，返回 receipt_path，无需另写文件。"},
-              resolve_by_title=new {type="boolean",description="完整标题和 expected_text 已知时设为 true，内部先查状态，匹配唯一可见窗口。不要同时传 target_pid。"},
+              draft_only=new {type="boolean",description="仅填表不保存时用 true。将单头、明细、依次填入的值、联动和停留位置合成一条指令。允许省略 expected_text。review_required 表示已发送且恢复空闲，须只读核对各项，不要重复新增。"},
+              resolve_by_title=new {type="boolean",description="完整标题及 expected_text 已知或只填未保存表单时设为 true，内部先查状态，匹配唯一可见窗口。不要同时传 target_pid。"},
               target_pid=new {type="integer",minimum=1,description="未用 resolve_by_title 时必须提供已核实的目标进程号。"},
               window_title=Str("目标窗口准确标题，不能含有敏感信息。",160),
               instruction=Str("只描述当前窗口中的操作，不包含密钥、密码、患者数据或外发操作。",400),
-              expected_text=Str("推荐填写执行后新出现的完整控件文字。省略时须另行查验结果。",100),timeout_sec=time
+              expected_text=Str("推荐填写执行后新出现的完整控件文字。省略时须另行查验结果。",100),timeout_sec=runTime
           },"window_title,instruction",false),
           Tool("skydive_end_task","结束本轮 Skydive 操作并立即退出本轮助手。仅在仍有本轮助手待释放时调用。已确认 helper_exited 时不再调用。",new D(),"",false),
           Tool("skydive_stop","取消本轮正在执行的任务并关闭助手。原调用会报告是否确认停止，切勿自动重发。",new D(),"",false)
@@ -85,7 +87,14 @@ namespace SkydiveBridge {
     static void Ok(object id,object result){Send(new {jsonrpc="2.0",id=id,result=result});}
     static void Fail(object id,int code,string text){Send(new {jsonrpc="2.0",id=id,error=new {code=code,message=text}});}
     static void Returned(object id,D d){
-        Ok(id,new {content=new[]{new{type="text",text=Json.Make(d)}},isError=!(true.Equals(Json.Get(d,"ok")))});
+        // Delivery and verification are independent. A draft awaiting review is
+        // not a transport failure and must never trigger a retry of the form.
+        Ok(id,new {content=new[]{new{type="text",text=Json.Make(d)}},isError=!true.Equals(Json.Get(d,"ok"))&&!ReviewPending(d)});
+    }
+    internal static bool ReviewPending(D r){
+        return Json.Str(r,"state")=="review_required"&&true.Equals(Json.Get(r,"draft_only"))&&
+            true.Equals(Json.Get(r,"submitted"))&&true.Equals(Json.Get(r,"observed_busy"))&&
+            true.Equals(Json.Get(r,"requires_check"))&&false.Equals(Json.Get(r,"retry_safe"));
     }
     static void Work(Job j,string tool,D args){
         D result;
@@ -121,7 +130,7 @@ namespace SkydiveBridge {
           var version=Json.Str(p,"protocolVersion");
           if(String.IsNullOrEmpty(version)){Fail(id,-32602,"Missing protocolVersion");return;}
           initialized=true;
-          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-windows",version="1.3.0"},instructions="当确需操作 Windows 桌面程序时优先选用 skydive_run。核实授权后完整标题及最终文本明确时，直接 skydive_run(resolve_by_title=true)，内部先查状态并校验目标。其他情况先单独调用 skydive_status。uac_on_demand 表示可按需调用。同一任务可复用助手。最后一段可用 finish_on_success 自动释放，仍有助手且操作完毕时再用 skydive_end_task。需回执可用 save_receipt。仅用于低风险、可逆的操作。submitted 为真而未核实时，检查实际状态，禁止重复执行。"});return;
+          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-windows",version="1.4.0"},instructions="当确需操作 Windows 桌面程序时优先选用 skydive_run。核实授权后完整标题及最终文本明确时，直接 skydive_run(resolve_by_title=true)，内部先查状态并校验目标。一次填表不保存时传 draft_only=true、resolve_by_title=true、完整标题和全部单行步骤，可省略 expected_text。review_required 时只读核对结果，勿再新增。其他情况先单独调用 skydive_status。uac_on_demand 表示可按需调用。同一任务可复用助手。最后一段可用 finish_on_success 自动释放，仍有助手且操作完毕时再用 skydive_end_task。需回执可用 save_receipt。仅用于低风险、可逆的操作。submitted 为真而未核实时，检查实际状态，禁止重复执行。"});return;
         }
         if(method=="ping"){Ok(id,new D());return;}
         if(!initialized){Fail(id,-32002,"Not initialized");return;}
@@ -136,11 +145,12 @@ namespace SkydiveBridge {
           case "skydive_status":allowed=new[]{"window_title"};break;
           case "skydive_end_task":case "skydive_stop": allowed=new string[0];break;
           case "skydive_self_test":allowed=new[]{"timeout_sec","allow_uac","cancel"};break;
-          case "skydive_run":allowed=new[]{"timeout_sec","allow_uac","window_title","instruction","expected_text","target_pid","finish_on_success","save_receipt","resolve_by_title"};break;
+          case "skydive_run":allowed=new[]{"timeout_sec","allow_uac","window_title","instruction","expected_text","target_pid","finish_on_success","save_receipt","resolve_by_title","draft_only"};break;
           default: Fail(id,-32602,"Unknown tool");return;
         }
         if(args.Keys.Except(allowed).Any()){Fail(id,-32602,"Unexpected argument");return;}
-        if((args.ContainsKey("resolve_by_title")&&!(args["resolve_by_title"] is bool))||
+        if((args.ContainsKey("draft_only")&&!(args["draft_only"] is bool))||
+           (args.ContainsKey("resolve_by_title")&&!(args["resolve_by_title"] is bool))||
            (args.ContainsKey("save_receipt")&&!(args["save_receipt"] is bool))||
            (args.ContainsKey("finish_on_success")&&!(args["finish_on_success"] is bool))){
            Fail(id,-32602,"Boolean option required");return;

@@ -12,7 +12,71 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using D=System.Collections.Generic.Dictionary<string,object>;
 namespace SkydiveBridge {
+ // Counts only sampled changes between window groups. No text, titles, input,
+ // screenshots or unrelated process identifiers are captured.
+ internal sealed class FocusTrace:IDisposable {
+    readonly int target;
+    readonly object gate=new object();
+    readonly Timer timer;
+    IntPtr previous;
+    string last;
+    int changes,returns,chat,panels;
+    bool done;
+    internal FocusTrace(int pid){
+       target=pid;
+       Sample(null);
+       timer=new Timer(Sample,null,100,100);
+    }
+    void Sample(object unused){
+       lock(gate)try{
+          if(done)return;
+          IntPtr h=Native.GetForegroundWindow();
+          if(h==IntPtr.Zero||h==previous)return;
+          int pid=Native.Pid(h);
+          string group="other";
+          if(pid==target)group="target";
+          else using(var p=Process.GetProcessById(pid)){
+             if(p.ProcessName.Equals("Skydive",StringComparison.OrdinalIgnoreCase))group="panel";
+             if(p.ProcessName.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase))group="chat";
+          }
+          previous=h;
+          if(last!=null&&last!=group){
+             changes++;
+             if(group=="target")returns++;
+             if(group=="panel")panels++;
+             if(group=="chat")chat++;
+          }
+          last=group;
+       }catch{}
+    }
+    internal D Report(){
+       lock(gate){
+          Sample(null);
+          done=true;
+          return new D{{"sample_ms",100},{"changes",changes},{"target_entries",returns},{"panel_entries",panels},{"chat_entries",chat},{"last",last??"unknown"}};
+       }
+    }
+    public void Dispose(){lock(gate)done=true;timer.Dispose();}
+ }
  internal static class Runner {
+    internal static bool ShouldLaunch(bool overlay,bool host){return !overlay&&!host;}
+    // One initial activation, never a loop that takes the foreground back
+    // while the user or another program is operating.
+    static bool ActivateTarget(Target target,Job job){
+       var before=Native.GetForegroundWindow();
+       if(before==target.Handle)return true;
+       if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
+       Native.SetForegroundWindow(target.Handle);
+       Thread.Sleep(180);
+       if(Native.GetForegroundWindow()==before&&!job.Cancelled&&Native.NormalKeys()&&target.ReadyToSend()
+          &&Native.IsWindowEnabled(target.Handle)&&Native.Windows().Count(h=>Native.Pid(h)==target.Pid&&Native.IsWindowVisible(h))==1){
+          // UI Automation targets the exact top-level window, never a field,
+          // and only if the first request left the original foreground intact.
+          try{System.Windows.Automation.AutomationElement.FromHandle(target.Handle).SetFocus();}catch{}
+          Thread.Sleep(200);
+       }
+       return Native.GetForegroundWindow()==target.Handle&&target.ReadyToSend();
+    }
     internal static D Status(bool busy){
        int id=Native.ProcessId();int self=Native.Mine;int dest=Native.Level(id);
        bool install=Native.IsInstalled(),available=Native.ActiveDesktop(),safe=Native.Compatible(id);
@@ -48,36 +112,44 @@ namespace SkydiveBridge {
           var s=ViewState.Capture(PanelView.Get());
           if(s.Busy||s.Voice||!String.IsNullOrEmpty(s.Value))return job.Reply("existing_draft_or_busy");
        }
+       using(var trace=q.Demo?null:new FocusTrace(target.Pid)){
        if(!q.Demo){
           if(!target.ReadyToSend())return job.Reply("target_changed");
           if(target.Contains())return job.Reply("precondition_already_matches");
-          if(Native.GetForegroundWindow()!=target.Handle){Native.SetForegroundWindow(target.Handle);Thread.Sleep(235);}
-          if(Native.GetForegroundWindow()!=target.Handle)return job.Reply("target_not_foreground");
+          if(!Native.IsWindowEnabled(target.Handle))return job.Reply("target_dialog_open");
+          if(!ActivateTarget(target,job))return job.Reply("target_not_foreground");
        }
        using(var demo=q.Demo?new Demo(q.Timeout+108):null){
           if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           var panel=PanelView.Get();
-          if(panel.overlay==IntPtr.Zero||!panel.IsFocused){
+          bool launch=ShouldLaunch(panel.overlay!=IntPtr.Zero,panel.pid>0&&SkydiveUI.Host(panel.pid)!=IntPtr.Zero);
+          if(launch){
              Native.Launch();Thread.Sleep(840);
              var clock=Stopwatch.StartNew();
-             while(PanelView.Get().overlay==IntPtr.Zero&&!job.Cancelled&&clock.ElapsedMilliseconds<5100)Thread.Sleep(180);
+             while(!job.Cancelled&&clock.ElapsedMilliseconds<5100){
+                 var v=PanelView.Get();
+                 if(v.overlay!=IntPtr.Zero||v.pid>0&&SkydiveUI.Host(v.pid)!=IntPtr.Zero)break;
+                 Thread.Sleep(160);
+             }
           }
           id=Native.ProcessId();
           if(id==0)return job.Reply("skydive_not_running");
           if(job.Cancelled)return job.Reply("cancelled_before_send");
-          if(byTitle&&!target.ReadyToSend())return job.Reply("target_changed");
+          if(!q.Demo&&!target.ReadyToSend())return job.Reply("target_changed");
           D result;
           if(!Native.Compatible(id)){
             if(!elevated)return job.Reply("integrity_mismatch");
             result=Assistant.Invoke(job,demo,q,target);
           }else{
-            var ui=new SkydiveUI(job,q.Demo);
+            var ui=new SkydiveUI(job,q.Demo,target);
             result=Workflow.Execute(job,q,ui,
                delegate{return q.Demo?!demo.Closed:target.Valid();},
                delegate{return q.Demo?demo.Accepted&&demo.Clicks==1:target.Contains();});
-            ui.Finish();if(q.Demo)result["diagnostic"]=ui.Debug;
+            ui.Finish();ui.Describe(result);if(q.Demo)result["diagnostic"]=ui.Debug;
           }
+          result["panel_launch"]=launch;
+          if(trace!=null)result["focus_trace"]=trace.Report();
           if(!q.Demo&&true.Equals(Json.Get(result,"verified"))){
              bool confirmed=false;
              try{confirmed=target.Valid()&&target.Contains();}catch{}
@@ -95,6 +167,7 @@ namespace SkydiveBridge {
              }
           }
           return result;
+       }
        }
     }
  }
@@ -166,7 +239,7 @@ namespace SkydiveBridge {
           else{
              string state=Json.Str(result,"state");
              keep=held.Returned(job)&&!job.Cancelled&&!Server.Closing&&
-                (state=="verified"||state=="idle_unverified"||state=="skydive_busy");
+                (state=="verified"||state=="idle_unverified"||Server.ReviewPending(result)||state=="skydive_busy");
              result["helper_exited"]=!keep&&held.Close();
           }
           result["task_helper_active"]=keep;
@@ -187,6 +260,7 @@ namespace SkydiveBridge {
                else{
                   payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
                   payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
+                  payload["draft_only"]=q.DraftOnly;
                }
                if(job.Cancelled)return job.Reply("cancelled_before_send");
                job.Submitted=true; // until the helper confirms the exact outcome, do not retry.
@@ -239,9 +313,9 @@ namespace SkydiveBridge {
                        else if(line!="alive")break;
                     }}catch{}j.Cancelled=true;
                   }));listen.IsBackground=true;listen.Start();
-                  var ui=new SkydiveUI(j,q.Demo);
+                  var ui=new SkydiveUI(j,q.Demo,target);
                   D r=Workflow.Execute(j,q,ui,()=>!callingProcess.HasExited&&target.Valid(),()=>receipt.WaitOne(0));
-                  ui.Finish();if(q.Demo)r["diagnostic"]=ui.Debug;else r["slow_connection"]=ui.Debug.ContainsKey("slow_connection");r["assistant_level"]=Native.Mine;
+                  ui.Finish();ui.Describe(r);if(q.Demo)r["diagnostic"]=ui.Debug;else r["slow_connection"]=ui.Debug.ContainsKey("slow_connection");r["assistant_level"]=Native.Mine;
                   writer.WriteLine(Json.Make(r));
                }
              }catch(Exception ex){writer.WriteLine(Json.Make(j.Reply("assistant_"+ex.GetType().Name+(ex is ApplicationException?"_"+ex.Message:""))));return 85;}

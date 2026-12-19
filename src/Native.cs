@@ -16,6 +16,7 @@ namespace SkydiveBridge {
     [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr data);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] internal static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();

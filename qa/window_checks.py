@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=root,prefix="windowtest-") as tmp:
             assert not response.get('submitted') and not response.get('uac_requested') and not response.get('verified') and not response.get('draft_possible'),response
             return response
         pre=status(2)
-        check("status without title remains available",pre['bridge_version']=='1.3.0' and 'target_pid' not in pre)
+        check("status without title remains available",pre['bridge_version']=='1.4.0' and 'target_pid' not in pre)
         check('missing target',refused(status(3,key)))
         check('sensitive window title',status(4,'password')['target_state']=='sensitive_or_high_risk_request')
         check('multiline title',status(5,'one\ntwo')['target_state']=='invalid_text')
@@ -78,6 +78,11 @@ with tempfile.TemporaryDirectory(dir=root,prefix="windowtest-") as tmp:
         check('explicit mode is required',direct(31,resolve_by_title=None)['state']=='invalid_target_pid')
         check('flag off still checks PID',direct(32,resolve_by_title=False)['state']=='invalid_target_pid')
         check('no implicit acceptance condition',direct(33,expected_text=None)['state']=='expected_text_required')
+        check('draft flag must be boolean','error' in c.call(330,'tools/call',dict(name='skydive_run',arguments={'draft_only':'true'})))
+        form=direct(331,draft_only=True,expected_text=None,timeout_sec=120)
+        check('draft lookup still needs a unique visible window',form['state']=='target_not_unique_or_hidden')
+        check('draft length remains bounded',direct(332,draft_only=True,instruction='A'*401)['state']=='invalid_text')
+        check('draft time remains bounded',direct(333,draft_only=True,timeout_sec=121)['state']=='invalid_timeout_sec')
         check('empty expected text disallowed',direct(34,expected_text=' ')['state']=='invalid_text')
         check('conflicting PID not allowed',direct(35,target_pid=999)['state']=='conflicting_target_selectors')
         check('no multiline actions',direct(36,instruction='one'+chr(10)+'two')['state']=='invalid_text')
@@ -103,6 +108,7 @@ with tempfile.TemporaryDirectory(dir=root,prefix="windowtest-") as tmp:
         change('double')
         check('two visible matches refused',refused(status(9,key)))
         check('inline duplicate rejected',direct(45)['state']=='target_not_unique_or_hidden')
+        check('duplicate refused even without a receipt',direct(334,draft_only=True,expected_text=None)['state']=='target_not_unique_or_hidden')
         change('min')
         check('minimized refused',refused(status(10,key)))
         check('inline minimized rejected',direct(46)['state']=='target_not_unique_or_hidden')

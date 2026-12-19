@@ -9,16 +9,18 @@ namespace SkydiveBridge {
   internal class Sim:IEndpoint {
      public string pre,during,mode;
      public bool staged,submitted,stop,cleared;
-     public int steps;
+     public int steps,submissions;
+     public string prompt;
      public string Prepare(){return pre;}
-     public string Stage(string s){staged=true;return during;}
-     public void Submit(){submitted=true;if(mode=="ambiguous")throw new InvalidOperationException();}
+     public string Stage(string s){staged=true;prompt=s;return during;}
+     public void Submit(){submitted=true;submissions++;if(mode=="ambiguous")throw new InvalidOperationException();}
      public string Activity(){
        steps++;
        if(mode=="handover")return "manual_takeover";
        if(mode=="session")throw new ApplicationException("session_changed");
        if(mode=="stop"||mode=="stopFail")return stop&&mode=="stop"?"idle":"working";
        if(mode=="hidden")return steps==1?"working":"hidden";
+       if(mode=="resume")return steps==1||steps==8?"working":"idle";
        return steps==1?"working":"idle";
      }
      public bool TryStop(){stop=true;return mode!="stopFail";}
@@ -55,6 +57,25 @@ namespace SkydiveBridge {
        Rejected("credential workflow",new D{{"target_pid",888},{"window_title","test"},{"instruction","输入密码"}});
        Rejected("multiline control characters",new D{{"target_pid",888},{"window_title","test"},{"instruction","part1\r\npart2"}});
        Check("ordinary task does not need synthetic proof",Requested.Parse("skydive_run",new D{{"target_pid",888},{"window_title","test"},{"instruction","open menu"}}).Expected=="");
+       var formArgs=new D{{"window_title","Practice"},{"instruction","只填一行 A12 数量1 金额4.85"},{"draft_only",true}};
+       var form=Requested.Parse("skydive_run",formArgs,true);
+       Check("explicit form supports lookup without synthetic receipt",form.DraftOnly&&form.Expected==""&&form.Timeout==115);
+       Check("prompt sets edit-only bounds",form.Prompt().Contains(form.Action)&&form.Prompt().Contains("禁止保存")&&form.Prompt().Contains("重复新增"));
+       s=new Sim{mode="resume"};r=Workflow.Execute(new Job(),form,s,()=>true,()=>false);
+       Check("stable idle after a pause within one form",s.steps>15&&s.submissions==1&&s.prompt==form.Prompt());
+       Check("review required is neither failure to deliver nor verified",Server.ReviewPending(r)&&!(bool)r["verified"]&&!(bool)r["ok"]&&!(bool)r["proof"]&&!s.stop);
+       r["retry_safe"]=true;Check("inconsistent delivery evidence rejected",!Server.ReviewPending(r));
+       s=new Sim{mode="handover"};r=Workflow.Execute(new Job(),form,s,()=>true,()=>false);
+       Check("manual takeover never reported as reviewable completion",!Server.ReviewPending(r)&&!s.stop&&s.submissions==1);
+       Rejected("draft-only still excludes credentials",new D{{"target_pid",888},{"window_title","test"},{"instruction","输入密码"},{"draft_only",true}});
+       Rejected("form timeout bounded",new D{{"target_pid",888},{"window_title","test"},{"instruction","draft"},{"draft_only",true},{"timeout_sec",121}});
+       Check("open or collapsed panel never relaunched",!Runner.ShouldLaunch(true,false)&&!Runner.ShouldLaunch(false,true)&&!Runner.ShouldLaunch(true,true)&&Runner.ShouldLaunch(false,false));
+       var h=new IntPtr(234);var other=new IntPtr(235);
+       Check("background controls pinned to one host and PID",SkydiveUI.SamePanel(3,3,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,other,true)&&!SkydiveUI.SamePanel(3,4,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,h,false));
+       using(var trace=new FocusTrace(123)){
+          var summary=trace.Report();
+          Check("trace only exports aggregate counters",summary.Count==6&&summary.ContainsKey("chat_entries")&&!summary.ContainsKey("title")&&!summary.ContainsKey("pid"));
+       }
        Check("current process cannot be a privileged panel",!Native.IsSkydive(Process.GetCurrentProcess().Id));
        Check("UAC default is disabled without option",!Server.PanelUac);
        const string valid="00000000-0000-7000-8000-000000000001";

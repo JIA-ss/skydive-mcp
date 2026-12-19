@@ -35,7 +35,7 @@ try:
     result['tools']=list(server['tools'])
     print('tools',result['tools'],flush=True)
     assert set(result['tools'])=={'skydive_status','skydive_run','skydive_stop','skydive_self_test','skydive_end_task'}
-    assert {'finish_on_success','save_receipt','resolve_by_title'} <= set(server['tools']['skydive_run']['inputSchema']['properties'])
+    assert {'finish_on_success','save_receipt','resolve_by_title','draft_only'} <= set(server['tools']['skydive_run']['inputSchema']['properties'])
     assert 'window_title' in server['tools']['skydive_status']['inputSchema']['properties']
     assert set(server['tools']['skydive_run']['inputSchema']['required'])=={'window_title','instruction'}
     result['quick_options']=True
@@ -48,7 +48,7 @@ try:
     check=rpc(5,'mcpServer/tool/call',{'threadId':thread['thread']['id'],'server':'skydive','tool':'skydive_status','arguments':{}})
     result['temporary_thread_status']=json.loads(check['content'][0]['text'])
     assert (result['temporary_thread_status']['can_request'] or result['temporary_thread_status'].get('no_uac')) and not check.get('isError')
-    assert result['temporary_thread_status']['bridge_version']=='1.3.0'
+    assert result['temporary_thread_status']['bridge_version']=='1.4.0'
     result['no_model_turn']=True
     print('Native host status',result['temporary_thread_status'],flush=True)
     if '--live' in sys.argv:

@@ -153,7 +153,7 @@ namespace SkydiveBridge {
              if(!Regex.IsMatch(name,@"\A[a-f0-9]{32}\z")||!used.Add(name))return 83;
              // An active job is bounded even if a UI Automation call stops responding.
              int rc;
-             using(var timer=new Timer(delegate(object _) {Environment.Exit(88);},null,134000,Timeout.Infinite)){
+             using(var timer=new Timer(delegate(object _) {Environment.Exit(88);},null,164000,Timeout.Infinite)){
                  rc=Assistant.Run(name,parent);
              }
              if(rc!=0||origin.HasExited)return rc;

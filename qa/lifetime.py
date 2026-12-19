@@ -25,9 +25,12 @@ def build(root):
     s=s.replace('!target.Valid()','false').replace('target.Contains()','true').replace('if(!q.Demo&&true)','if(q.Demo)')
     s=s.replace('if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;','if(q.Pid!=1)return 87;')
     s=s.replace('var target=new Target(q);','')
-    s=s[:s.index('                  var ui=new SkydiveUI(j,q.Demo);')]+'''                  var clock=Stopwatch.StartNew();
+    s=s[:s.index('                  var ui=new SkydiveUI(j,q.Demo,target);')]+'''                  var clock=Stopwatch.StartNew();
                   while(!j.Cancelled&&clock.ElapsedMilliseconds<(q.Action=="wait"?4000:175))Thread.Sleep(15);
                   j.Submitted=true;D r=j.Reply(j.Cancelled?"cancelled":"verified",!j.Cancelled);
+                  if(q.DraftOnly){
+                     r=j.Reply("review_required");r["draft_only"]=true;r["observed_busy"]=true;r["requires_check"]=true;
+                  }
 '''+s[s.index('                  writer.WriteLine(Json.Make(r));'):]
     assert 'runas' not in s and 'Native.Launch(' not in s and 'new SkydiveUI' not in s
     write('Runner.cs',s)
@@ -102,7 +105,7 @@ def run(exe,no_uac=False):
         check('missing event stream uses one-shot',tool(scope())['helper_exited'])
         check('mismatched thread rejected for reuse',tool(dict(a,threadId=guid()))['helper_exited'])
         check("unsupported save path rejected",'error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,receipt_path="out.json")})))
-        for name in ['finish_on_success','save_receipt']:
+        for name in ['finish_on_success','save_receipt','draft_only']:
             check('reject non-boolean '+name,'error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,**{name:"true"})})))
         retained=tool(a,args=dict(job,save_receipt=True))
         rpid=retained['helper_pid']
@@ -116,6 +119,10 @@ def run(exe,no_uac=False):
         check('last action closes reused process',last['helper_pid']==rpid and last['helper_exited'] and last['helper_reused'] and not last['task_helper_active'] and gone(rpid))
         check('final receipt includes closure',json.loads(Path(last['receipt_path']).read_text('utf8'))==last and last['task_end']=='completed')
         check('no extra end required',tool(a,'skydive_end_task')['state']=='idle')
+        pending=recv(send('tools/call',{'name':'skydive_run','_meta':a,'arguments':dict(job,draft_only=True,timeout_sec=120)}))
+        form=decode(pending)
+        check('draft delivery reaches helper without false proof',not pending['result']['isError'] and form['state']=='review_required' and not form['retry_safe'] and not form['verified'] and form['requires_check'])
+        check('draft helper released after local review',form['task_helper_active'] and tool(a,'skydive_end_task')['helper_exited'] and gone(form['helper_pid']))
         single=tool(b,args=dict(job,finish_on_success=True))
         check('single successful request releases immediately',single['helper_exited'] and not single['task_helper_active'] and gone(single['helper_pid']) and 'receipt_path' not in single)
         check('no unsolicited receipts',len(list(path.parent.iterdir()))==2)
