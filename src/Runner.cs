@@ -1,0 +1,253 @@
+﻿using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Text;
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Security.AccessControl;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using D=System.Collections.Generic.Dictionary<string,object>;
+namespace SkydiveBridge {
+ internal static class Runner {
+    internal static D Status(bool busy){
+       int id=Native.ProcessId();int self=Native.Mine;int dest=Native.Level(id);
+       bool install=Native.IsInstalled(),available=Native.ActiveDesktop(),safe=Native.Compatible(id);
+       bool vis=false,focus=false,editable=false,draft=false,working=false,voice=false,empty=false;
+       if(id!=0){
+          var v=PanelView.Get();
+          vis=v.overlay!=IntPtr.Zero;focus=v.IsFocused;
+          if(safe&&vis)try{
+             var s=ViewState.Capture(v);
+             editable=s.Editor!=null&&s.Value!=null;draft=!String.IsNullOrEmpty(s.Value);
+             working=s.Busy;voice=s.Voice;empty=s.Idle;
+          }catch{}
+       }
+       string state=!install?"not_installed":!available?"desktop_unavailable":busy?"bridge_busy":id==0?"not_started":!safe?(Server.PanelUac?"uac_on_demand":"integrity_mismatch"):working||voice?"busy_or_voice":draft?"existing_draft":!vis?"closed":!editable?"editor_unconfirmed":!empty?"not_idle":"ready";
+       return new D{{"ok",true},{"state",state},{"ready",state=="ready"},{"uac_on_demand",Server.PanelUac},{"can_request",new[]{"uac_on_demand","ready","closed","not_started"}.Contains(state)},{"installed",install},{"running",id!=0},{"package",Native.Release(id)},
+          {"pid",id},{"mcp_level",self},{"skydive_level",dest},{"desktop",available},{"open",vis},{"focused",focus},{"busy",busy},{"ui_checked",safe&&vis},{"draft",draft},{"voice",voice},{"working",working}};
+    }
+    internal static bool Bool(D d,string name){
+       if(!d.ContainsKey(name))return false;
+       if(!(d[name] is bool))throw new ApplicationException("invalid_"+name);return (bool)d[name];
+    }
+    internal static D Call(Job job,string tool,D args){
+       bool byTitle=tool=="skydive_run"&&Bool(args,"resolve_by_title");
+       Requested q=Requested.Parse(tool,args,byTitle);
+       bool elevated=!Server.NoUac&&(args.ContainsKey("allow_uac")?Bool(args,"allow_uac"):Server.PanelUac);q.CancelTrial=Bool(args,"cancel");
+       if(!Native.ActiveDesktop())return job.Reply("desktop_unavailable");
+       if(!Native.IsInstalled())return job.Reply("not_installed");
+       if(job.Cancelled)return job.Reply("cancelled_before_send");
+       var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q);
+       int id=Native.ProcessId();
+       if(id!=0&&!Native.Compatible(id)&&!elevated)return job.Reply("integrity_mismatch");
+       if(id!=0&&Native.Compatible(id)&&PanelView.Get().overlay!=IntPtr.Zero){
+          var s=ViewState.Capture(PanelView.Get());
+          if(s.Busy||s.Voice||!String.IsNullOrEmpty(s.Value))return job.Reply("existing_draft_or_busy");
+       }
+       if(!q.Demo){
+          if(!target.ReadyToSend())return job.Reply("target_changed");
+          if(target.Contains())return job.Reply("precondition_already_matches");
+          if(Native.GetForegroundWindow()!=target.Handle){Native.SetForegroundWindow(target.Handle);Thread.Sleep(235);}
+          if(Native.GetForegroundWindow()!=target.Handle)return job.Reply("target_not_foreground");
+       }
+       using(var demo=q.Demo?new Demo(q.Timeout+108):null){
+          if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
+          if(job.Cancelled)return job.Reply("cancelled_before_send");
+          var panel=PanelView.Get();
+          if(panel.overlay==IntPtr.Zero||!panel.IsFocused){
+             Native.Launch();Thread.Sleep(840);
+             var clock=Stopwatch.StartNew();
+             while(PanelView.Get().overlay==IntPtr.Zero&&!job.Cancelled&&clock.ElapsedMilliseconds<5100)Thread.Sleep(180);
+          }
+          id=Native.ProcessId();
+          if(id==0)return job.Reply("skydive_not_running");
+          if(job.Cancelled)return job.Reply("cancelled_before_send");
+          if(byTitle&&!target.ReadyToSend())return job.Reply("target_changed");
+          D result;
+          if(!Native.Compatible(id)){
+            if(!elevated)return job.Reply("integrity_mismatch");
+            result=Assistant.Invoke(job,demo,q,target);
+          }else{
+            var ui=new SkydiveUI(job,q.Demo);
+            result=Workflow.Execute(job,q,ui,
+               delegate{return q.Demo?!demo.Closed:target.Valid();},
+               delegate{return q.Demo?demo.Accepted&&demo.Clicks==1:target.Contains();});
+            ui.Finish();if(q.Demo)result["diagnostic"]=ui.Debug;
+          }
+          if(!q.Demo&&true.Equals(Json.Get(result,"verified"))){
+             bool confirmed=false;
+             try{confirmed=target.Valid()&&target.Contains();}catch{}
+             if(!confirmed){result["ok"]=false;result["state"]="postcondition_lost";result["verified"]=false;}
+          }
+          result["wall_ms"]=job.Age.ElapsedMilliseconds;
+          if(true.Equals(Json.Get(result,"submitted"))&&!true.Equals(Json.Get(result,"verified"))&&!true.Equals(Json.Get(result,"cancelled"))){
+             result["requires_check"]=true;result["retry_safe"]=false;
+          }
+          if(q.Demo){
+             result["button_clicks"]=demo.Clicks;
+             result["code_match"]=demo.Accepted; result["typing_seen"]=demo.Typed;result["target_pressed"]=demo.Reached;result["front_samples"]=demo.FrontCount;result["samples"]=demo.CheckCount;
+             if(true.Equals(Json.Get(result,"verified"))&&(!demo.Accepted||demo.Clicks!=1)){
+                result["ok"]=false;result["verified"]=false;result["state"]="missing_independent_receipt";
+             }
+          }
+          return result;
+       }
+    }
+ }
+ // The panel assistant talks only to the verified Skydive composer. The parent
+ // checks the target UI at its original privilege level. Never forward arbitrary
+ // key events, shell commands or a caller-specified executable or output path.
+ internal static class Assistant {
+    [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeClientProcessId(IntPtr h,out uint pid);
+    [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeServerProcessId(IntPtr h,out uint pid);
+    static string Pipe(string s){return "SkydiveMcpLocal-"+s;}
+    static string Exe {get{return System.Reflection.Assembly.GetExecutingAssembly().Location;}}
+    static bool Same(int id){
+      string path;Native.Package(id,out path);
+      return String.Equals(path,Exe,StringComparison.OrdinalIgnoreCase)&&Process.GetProcessById(id).SessionId==Process.GetCurrentProcess().SessionId;
+    }
+    internal static NamedPipeServerStream MakePipe(string nonce){
+       var sec=new PipeSecurity();
+       sec.SetAccessRuleProtection(true,false);
+       sec.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
+       return new NamedPipeServerStream(Pipe(nonce),PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,8192,8192,sec);
+    }
+    internal static bool FromChild(NamedPipeServerStream pipe,int pid){
+       uint id;return GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(),out id)&&id==pid;
+    }
+    internal static Process Launch(string mode,string nonce){
+       if(Server.NoUac)throw new ApplicationException("uac_disabled");
+       try{
+          return Process.Start(new ProcessStartInfo(Exe,mode+" "+nonce+" "+Process.GetCurrentProcess().Id){
+             UseShellExecute=true,Verb="runas",WorkingDirectory=Environment.SystemDirectory,WindowStyle=ProcessWindowStyle.Hidden});
+       }catch(System.ComponentModel.Win32Exception ex){throw new ApplicationException(ex.NativeErrorCode==1223?"consent_declined":"helper_start_failed");}
+    }
+    internal static bool Parent(string nonce,string parent,out int pid){
+       pid=0;return Regex.IsMatch(nonce,@"\A[a-f0-9]{32}\z")&&int.TryParse(parent,out pid)&&pid>0&&Same(pid);
+    }
+    internal static NamedPipeClientStream Connect(string nonce,int pid){
+       var pipe=new NamedPipeClientStream(".",Pipe(nonce),PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification);
+       try{
+          pipe.Connect(3800);uint id;
+          if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(),out id)||id!=pid)throw new ApplicationException("wrong_parent");
+          return pipe;
+       }catch{pipe.Dispose();throw;}
+    }
+    internal static D Invoke(Job job,Demo demo,Requested q,Target target){
+       TaskHelper held=null;Process once=null;
+       bool keep=false;
+       try{
+          if(!q.Demo)held=TaskHelper.For(job);
+          if(job.Cancelled)return job.Reply("cancelled_before_send");
+          int pid;
+          D result;
+          using(var pipe=MakePipe(job.Token)){
+             var ar=pipe.BeginWaitForConnection(null,null);
+             if(held==null){once=Launch("--panel-once",job.Token);pid=once.Id;}
+             else{held.Assign(job);pid=held.Pid;}
+             if(!ar.AsyncWaitHandle.WaitOne(6000))return job.Reply("helper_unavailable");
+             pipe.EndWaitForConnection(ar);
+             if(!FromChild(pipe,pid))return job.Reply("helper_identity_mismatch");
+             if(job.Cancelled||(q.Demo?demo.Closed:!target.Valid()))return job.Reply("cancelled_before_send");
+             if(!q.Demo&&target.CheckUniqueTitle&&!target.ReadyToSend())return job.Reply("target_changed");
+             if(!q.Demo&&target.Contains())return job.Reply("precondition_already_matches");
+             result=Exchange(pipe,job,demo,q,target);
+          }
+          bool reuse=held!=null&&held.Uses>1;
+          result["uac"]=true;
+          result["uac_requested"]=!reuse;
+          result["helper_reused"]=reuse;
+          result["helper_pid"]=pid;
+          if(held==null)result["helper_exited"]=once.WaitForExit(2300);
+          else{
+             string state=Json.Str(result,"state");
+             keep=held.Returned(job)&&!job.Cancelled&&!Server.Closing&&
+                (state=="verified"||state=="idle_unverified"||state=="skydive_busy");
+             result["helper_exited"]=!keep&&held.Close();
+          }
+          result["task_helper_active"]=keep;
+          if(!keep&&!true.Equals(result["helper_exited"])){
+             result["state"]="helper_exit_unconfirmed";result["ok"]=false;result["verified"]=false;
+          }
+          return result;
+       }finally{
+          if(held!=null&&!keep)held.Close();
+          if(once!=null)once.Dispose();
+       }
+    }
+    static D Exchange(NamedPipeServerStream pipe,Job job,Demo demo,Requested q,Target target){
+       using(var rw=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true})
+       using(var rr=new StreamReader(pipe,Encoding.UTF8,false,2048,true)){
+               D payload=new D{{"demo",q.Demo},{"title",q.Title},{"timeout_sec",q.Timeout},{"cancel",q.CancelTrial}};
+               if(q.Demo)payload["code"]=demo.Code;
+               else{
+                  payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
+                  payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
+               }
+               if(job.Cancelled)return job.Reply("cancelled_before_send");
+               job.Submitted=true; // until the helper confirms the exact outcome, do not retry.
+               rw.WriteLine(Json.Make(payload));
+               var msg=rr.ReadLineAsync();
+               var clock=Stopwatch.StartNew();
+               while(!msg.Wait(125)){
+                 if(clock.ElapsedMilliseconds>(q.Timeout+24)*1000)return job.Reply("helper_state_unknown");
+                 try{
+                    bool cancel=job.Cancelled||(q.Demo?demo.Closed:!target.Valid());
+                    bool yes=!cancel&&(q.Demo?demo.Accepted&&demo.Clicks==1:target.Contains());
+                    rw.WriteLine(cancel?"cancel":yes?"accepted":"alive");
+                 }
+                 catch(IOException){break;}
+               }
+               if(!msg.Wait(1400)||String.IsNullOrWhiteSpace(msg.Result)){
+                 job.Submitted=true;return job.Reply("helper_state_unknown");
+               }
+               var result=Json.Parse(msg.Result);
+               if(result==null||Json.Str(result,"id")!=job.Token)return job.Reply("helper_bad_result");
+               return result;
+       }
+    }
+    internal static int Run(string nonce,string parent){
+       int pid;
+       if(!Parent(nonce,parent,out pid))return 81;
+       using(var pipe=Connect(nonce,pid)){
+          using(var reader=new StreamReader(pipe,Encoding.UTF8,false,2048,true))
+          using(var writer=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true}){
+             Job j=new Job{Token=nonce};
+             try{
+               var setup=reader.ReadLineAsync();if(!setup.Wait(4200))return 83;
+               D d=Json.Parse(setup.Result);
+               string code=Json.Str(d,"code"),title=Json.Str(d,"title");
+               bool synthetic=Runner.Bool(d,"demo");
+               Requested q;
+               if(synthetic){
+               if(!Regex.IsMatch(code,@"\A[0-9]{6}\z")||!Regex.IsMatch(title,@"\ABridge Check [A-F0-9]{4}\z"))return 84;
+               q=new Requested{Demo=true,Pid=pid,Title=title,Action=code,Timeout=Json.Number(d,"timeout_sec",48,10,90),CancelTrial=Runner.Bool(d,"cancel")};
+               }else{
+                   q=Requested.Parse("skydive_run",d);
+                   if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
+               }
+               var target=new Target(q);
+               using(var callingProcess=Process.GetProcessById(pid))
+               using(var receipt=new ManualResetEvent(false)){
+                  var listen=new Thread(new ThreadStart(delegate{
+                    try{string line;while((line=reader.ReadLine())!=null){
+                       if(line=="accepted")receipt.Set();
+                       else if(line!="alive")break;
+                    }}catch{}j.Cancelled=true;
+                  }));listen.IsBackground=true;listen.Start();
+                  var ui=new SkydiveUI(j,q.Demo);
+                  D r=Workflow.Execute(j,q,ui,()=>!callingProcess.HasExited&&target.Valid(),()=>receipt.WaitOne(0));
+                  ui.Finish();if(q.Demo)r["diagnostic"]=ui.Debug;else r["slow_connection"]=ui.Debug.ContainsKey("slow_connection");r["assistant_level"]=Native.Mine;
+                  writer.WriteLine(Json.Make(r));
+               }
+             }catch(Exception ex){writer.WriteLine(Json.Make(j.Reply("assistant_"+ex.GetType().Name+(ex is ApplicationException?"_"+ex.Message:""))));return 85;}
+          }
+       }
+       return 0;
+    }
+ }
+}

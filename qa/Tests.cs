@@ -1,0 +1,88 @@
+﻿using System;
+using System.Threading;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Windows.Forms;
+using D=System.Collections.Generic.Dictionary<string,object>;
+namespace SkydiveBridge {
+  // No physical keyboard, mouse, desktop commands or Skydive usage in these state tests.
+  internal class Sim:IEndpoint {
+     public string pre,during,mode;
+     public bool staged,submitted,stop,cleared;
+     public int steps;
+     public string Prepare(){return pre;}
+     public string Stage(string s){staged=true;return during;}
+     public void Submit(){submitted=true;if(mode=="ambiguous")throw new InvalidOperationException();}
+     public string Activity(){
+       steps++;
+       if(mode=="handover")return "manual_takeover";
+       if(mode=="session")throw new ApplicationException("session_changed");
+       if(mode=="stop"||mode=="stopFail")return stop&&mode=="stop"?"idle":"working";
+       if(mode=="hidden")return steps==1?"working":"hidden";
+       return steps==1?"working":"idle";
+     }
+     public bool TryStop(){stop=true;return mode!="stopFail";}
+     public bool ClearOwnDraft(){cleared=true;return true;}
+  }
+  internal class Tests {
+    static int n;
+    static void Check(string name,bool ok){if(!ok)throw new ApplicationException("FAIL "+name);n++;Console.WriteLine("PASS "+name);}
+    static D Run(Sim e,Func<bool> proof,int sec=3,Job j=null){
+       return Workflow.Execute(j??new Job(),new Requested{Title="Test",Action="Run",Timeout=sec},e,()=>true,proof);
+    }
+    static void Rejected(string test,D args){
+       bool rejected=false;try{Requested.Parse("skydive_run",args);}catch(ApplicationException){rejected=true;}
+       Check(test,rejected);
+    }
+    [STAThread] public static void Main(){
+       var s=new Sim();
+       var r=Run(s,()=>true);
+       Check("existing text is not evidence",!s.staged&&!s.submitted&&!(bool)r["verified"]);
+       s=new Sim();r=Run(s,()=>false,3,new Job{Cancelled=true});Check("cancel before submission",!s.staged);
+       s=new Sim{pre="existing_draft"}; r=Run(s,()=>false); Check("existing draft stays intact",!s.staged&&!s.cleared&&!s.submitted);
+       s=new Sim{pre="skydive_busy_or_voice"};r=Run(s,()=>false);Check("manual/voice session never taken over",!s.staged&&!s.stop);
+       s=new Sim{during="draft_unconfirmed"};r=Run(s,()=>false);Check("draft mismatch blocks Enter",s.staged&&!s.submitted&&s.cleared);
+       s=new Sim{mode="session"};r=Run(s,()=>false);Check("session change stops polling",Json.Str(r,"state")=="session_changed"&&!s.stop);
+       s=new Sim{mode="handover"};r=Run(s,()=>false);Check("manual takeover not interrupted",Json.Str(r,"state")=="manual_takeover"&&!s.stop);
+       s=new Sim{mode="ambiguous"};r=Run(s,()=>false);Check("unknown submission never retried",s.submitted&&!(bool)r["retry_safe"]&&!(bool)r["verified"]);
+       s=new Sim();r=Run(s,()=>false);Check("idle without receipt not success",Json.Str(r,"state")=="idle_unverified"&&!(bool)r["ok"]);
+       s=new Sim();r=Run(s,()=>s.submitted);Check("new proof plus stable idle",s.steps>=4&&(bool)r["verified"]);
+       s=new Sim{mode="hidden"};r=Run(s,()=>s.submitted);Check("stable hidden panel after busy",s.steps>=4&&(bool)r["verified"]);
+       s=new Sim{mode="stop"};r=Run(s,()=>false,1);Check("timeout observes two idle samples",s.stop&&(bool)r["confirmed_stopped"]&&!(bool)r["ok"]);
+       s=new Sim{mode="stopFail"};r=Run(s,()=>false,1);Check("unconfirmed stop remains uncertain",s.stop&&!(bool)r["confirmed_stopped"]&&!(bool)r["verified"]);
+       Rejected("missing PID",new D{{"window_title","x"},{"instruction","ok"}});
+       Rejected("invalid timeout",new D{{"target_pid",888},{"timeout_sec",300},{"instruction","ok"},{"window_title","x"}});
+       Rejected("credential workflow",new D{{"target_pid",888},{"window_title","test"},{"instruction","输入密码"}});
+       Rejected("multiline control characters",new D{{"target_pid",888},{"window_title","test"},{"instruction","part1\r\npart2"}});
+       Check("ordinary task does not need synthetic proof",Requested.Parse("skydive_run",new D{{"target_pid",888},{"window_title","test"},{"instruction","open menu"}}).Expected=="");
+       Check("current process cannot be a privileged panel",!Native.IsSkydive(Process.GetCurrentProcess().Id));
+       Check("UAC default is disabled without option",!Server.PanelUac);
+       const string valid="00000000-0000-7000-8000-000000000001";
+       const string turn="00000000-0000-7000-8000-000000000002";
+       var attrs=new D{{"thread_id",valid},{"session_id",valid},{"turn_id",turn}};
+       var metadata=new D{{"x-codex-turn-metadata",attrs},{"threadId",valid}};
+       var transport=new D{{"_meta",metadata}};
+       Check("native metadata parsed",TurnScope.Parse(transport).TurnId==turn);
+       Check("no metadata gives no turn",TurnScope.Parse(null)==null);
+       metadata["threadId"]="wrong";Check("conflicting scopes rejected",TurnScope.Parse(transport)==null);metadata["threadId"]=valid;
+       attrs["thread_id"]="../invalid";Check("invalid thread rejected",TurnScope.Parse(transport)==null);attrs["thread_id"]=valid;
+       attrs["turn_id"]="";Check("blank turn rejected",TurnScope.Parse(transport)==null);attrs["turn_id"]=turn;
+       metadata["x-codex-turn-metadata"]=Json.Make(attrs);
+       Check("metadata from serialized header",TurnScope.Parse(transport).ThreadId==valid);
+       string pre="{\"timestamp\":\"2026-12-19T03:21:02.913Z\",\"ordinal\":23,\"type\":\"event_msg\",\"payload\":{\"type\":\"";
+       Check("normal completion recognized",TurnWatch.Terminal(pre+"task_complete\"",turn));
+       Check("abort recognized",TurnWatch.Terminal(pre+"turn_aborted\"",turn));
+       Check("active turn unaffected",!TurnWatch.Terminal(pre+"task_started\",\"turn_attribution\":{\"turn_id\":\""+turn+"\"",turn));
+       Check("unrelated content ignored",!TurnWatch.Terminal(pre+"user_message\",\"message\":\"task_complete",turn));
+       Check("next turn ends previous one",TurnWatch.Terminal(pre+"task_started\",\"turn_attribution\":{\"turn_id\":\""+valid+"\"",turn));
+       using(var m=new Mutex(false,@"Local\SkydiveWindowsMCP-Desktop-1")){
+         bool collision=false;
+         bool acquired=m.WaitOne(0);
+         var t=new Thread(new ThreadStart(delegate{using(var b=new Mutex(false,@"Local\SkydiveWindowsMCP-Desktop-1")){collision=b.WaitOne(0);if(collision)b.ReleaseMutex();}}));
+         if(!acquired)throw new ApplicationException("another live task in progress");
+         t.Start();t.Join();m.ReleaseMutex();Check("concurrent desktop lock",!collision);
+       }
+       Console.WriteLine(n+" tests passed");
+    }
+  }
+}
