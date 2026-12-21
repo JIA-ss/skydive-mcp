@@ -1,123 +1,70 @@
-# Skydive Windows MCP
+# Skydive MCP
 
-让 Codex 在需要操作 Windows 桌面应用时优先调用 Skydive。把打开菜单、填写表头和明细、核对数值等连续操作合并到一次请求中，减少窗口来回切换。
+把一个可见窗口内的低风险桌面任务交给已安装的 Skydive，在原有 MCP 客户端查询结果。Windows x64 和 macOS 共用 stdio 工具名、技能和任务回执格式。社区实现，与 OpenAI 无隶属关系。
 
-**[下载 v1.4.0 单文件安装器 · Windows x64](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/Skydive-Codex-Setup-1.4.0.exe)**　·　[下载 ZIP 包](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/Skydive-Codex-Windows-x64-1.4.0.zip)　·　[版本说明与校验文件](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/tag/v1.4.0)
+Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-> 这是第三方开源桥接工具。你需要有可用的 Windows 版 Codex 和 Skydive，并使用自己的账号。工具不包含账号、API Key 或 Skydive 服务，也不会解锁账号未开放的功能。实际操作可能使用账号额度或点数。
+## 从源码运行
 
-**已安装 1.3.0？** 先看[升级步骤](#升级与回退)。第一次使用，直接下载上面的安装器即可，无需下载源码、安装 Python 或配置 API Key。
+先在 [ChatGPT 桌面版](https://learn.chatgpt.com/docs/features/skydive) 完成 Skydive 设置，开启文字模式，保留空白输入框。一次仅操作一个桌面任务。两端均可用 Python 3.10+ 执行同一个入口。
 
-## 1.4.0 更新
+| 系统 | 构建 | 运行 |
+| --- | --- | --- |
+| Windows x64，.NET Framework 4.8 | PowerShell 执行 `./build.ps1` | `python -I -B skydive_mcp.py` |
+| macOS 26+，Xcode 命令行工具 | `make` | `python3 -I -B skydive_mcp.py` |
 
-- **减少窗口切换。** 优先复用已打开的 Skydive 面板。操作结束后让已折叠的面板保持原状，避免重新展开再按 Esc。
-- **整张表只填不保存。** 用 `draft_only=true` 把表头、明细和核对条件放进一次请求，默认等待 115 秒，最长 120 秒。只适用于允许操作、不会自动提交的测试窗口。
-- **完成后先核对。** `review_required` 表示指令已发送且面板已恢复空闲。请核对实际内容和未保存状态，避免重复新增。该模式通过指令约束操作，无法阻止应用自身自动保存。
-- **可查看焦点变化。** `focus_trace` 按窗口类别统计前台切换，不记录标题或填表内容。首次唤起仍可能切换窗口。
+在 MCP 客户端添加名为 `skydive` 的 stdio 服务。命令填写 Python 的绝对路径，参数为 `-I`、`-B` 和本仓库 `skydive_mcp.py` 的绝对路径，每项一个参数。Windows 也可直接使用 `dist/SkydiveMCP.exe`，参数为 `--stdio` 和 `--allow-panel-uac`。需要禁止弹出提权请求时改为 `--stdio --no-panel-uac`。仅面板助手按次请求 UAC，主客户端使用普通权限。macOS 需要辅助功能权限，目标窗口应处于前台。
 
-在一台 Windows 测试机上，从已打开的空白单开始，Skydive 用一次调用填完表头和一行明细。用时 60.367 秒，采样期间没有切回 ChatGPT。此前从历史单开始的尝试打开了批次明细，未完成填单。两次起点不同，结果仅供参考。[查看实测记录](docs/development.md)
+可将 [通用技能目录](skills/skydive) 链接到客户端的技能目录。重新加载工具后先用 `skydive_status` 检查。保留的 [Windows 上游文档](README.windows-upstream.md) 和安装器仅作历史参考，其预编译包不含本仓库的异步接口。请使用上述构建方式。
 
-## 三步接入
+## 一次派单
 
-1. 在 **Windows x64** 上打开 Codex，确认你的账号可以正常启动并使用 Skydive。保存手头的工作，退出 Codex，避免安装期间其他进程改写配置。
-2. 用普通用户双击 **Skydive-Codex-Setup-1.4.0.exe**。核对目标目录，确认同意使用桌面和本人的已有额度后，点击 **安装并启用**。请保留这个 EXE，后续移除接入也用它。
-3. 重启 Codex，**新开对话**，粘贴下方检查指令。安装器上的“复制检查指令”也可以直接使用。
+1. 调用 `skydive_status`，传入完整的 `window_title`。核对 `can_request`、`result_store`、`target_state=matched` 和 `target_pid`。Windows 的 `uac_on_demand` 表示需要本机用户确认。
+2. 调用 `skydive_send` 一次，传入相同标题、单行 `instruction` 和刚核对的 `target_pid`。如已知操作将新增什么静态文字，可以提供 `expected_text` 代替 PID，或两者同时提供。
+3. 保存 `job_id`，保持 MCP 连接。其他非桌面工作可继续。用 `skydive_result` 查询同一个编号。一次只允许一个任务。超时、断开或接管后先核对当前桌面，禁止自动重发。
+4. 需要同步等待时可用 `skydive_run`。Windows 同步接口沿用上游参数，使用 PID 或 `resolve_by_title=true` 加预期文字。Windows 另有 `skydive_stop`、`skydive_end_task` 和 `skydive_self_test`。Mac 使用 Skydive 自带的 Stop。
 
-> 只用 skydive_status 检查 Skydive 桌面桥接状态，告诉我版本和可用性。不要操作桌面，也不要执行自测。
+示例参数仅适用于已经打开的本地练习窗口。
 
-看到 `bridge_version=1.4.0`，说明当前对话已加载新版。出现 `uac_on_demand` 且 `can_request=true` 时，表示操作时可按需请求系统确认。状态检查不会操作桌面。
-
-<details>
-<summary>查看安装界面</summary>
-
-![安装器预览，使用示例用户路径](docs/setup.png)
-
-</details>
-
-## 升级与回退
-
-1. 先保存工作并完全退出 Codex。用原来安装时的 Windows 账号和 Codex 目录打开 [1.3.0 安装器](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.3.0/Skydive-Codex-Setup-1.3.0.exe)，选择 **移除接入**。
-2. 双击 [1.4.0 安装器](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/Skydive-Codex-Setup-1.4.0.exe)，选择 **安装并启用**。重启 Codex，在新对话里检查版本。
-3. 如需回退，先用 1.4.0 安装器移除接入，再用 1.3.0 安装器重新安装。
-
-安装器会拒绝直接覆盖既有配置。手动接入过、修改过托管段或使用 `AGENTS.override.md` 的用户，请按[手动配置说明](docs/manual.md)核对差异，保留自己的设置。
-
-## 下载哪个文件
-
-| 文件 | 适用情况 |
-| --- | --- |
-| [Skydive-Codex-Setup-1.4.0.exe](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/Skydive-Codex-Setup-1.4.0.exe) | 推荐。双击即可配置，无需另外安装开发工具 |
-| [Skydive-Codex-Windows-x64-1.4.0.zip](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/Skydive-Codex-Windows-x64-1.4.0.zip) | 解压后使用，内含同一安装器、中文快速指南和许可文件 |
-| [SkydiveMCP.exe](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/SkydiveMCP.exe) | 手动配置用的 MCP 服务，双击不会显示安装界面 |
-| [SHA256SUMS.txt](https://github.com/kxbinger-tech/skydive-windows-mcp/releases/download/v1.4.0/SHA256SUMS.txt) | 核对三个下载文件的 SHA-256 |
-
-安装器未使用商业代码签名证书。请核对仓库、版本和校验值。公司设备如有软件管控，请按组织要求安装。需要核对文件时，在下载目录运行以下 PowerShell 命令。
-
-```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\Skydive-Codex-Setup-1.4.0.exe
+```json
+{"window_title":"Practice","instruction":"Select the green card once. Report its new label.","expected_text":"Green selected"}
 ```
 
-v1.4.0 安装器的 SHA-256 为 `8ad98e8a8c7966db4971841212d9fea9d0fbbd2bfdd53193d7046a3b8bf029bc`。
-
-## 平时怎么用
-
-接入后可以直接描述窗口、操作、必须满足的条件和停止位置。常规任务无需每次点名工具。命令、专用接口或浏览器工具可以直接处理的工作继续使用对应工具。
-
-**第一次想实测**，可以使用内置临时窗口。执行前请确认有可用额度并收起含敏感信息的窗口。
-
-> 我同意本次使用 Skydive 和已有额度。请运行一次 skydive_self_test，在临时窗口验证随机码和单次点击。保留系统 UAC，结束后报告验证结果，不要重试。
-
-**试试只填不保存**。以下示例使用虚构的本地练习窗口。请先打开自己的测试程序，确认不会自动提交，再替换窗口名和字段。
-
-> 在“物料登记练习”窗口，确认是空白新单后选择练习库。只填一行，物料 A12，数量 1，单价 5.00。核对金额 5.00，停在编辑页，不保存、不提交。已有内容或出现意外提示时停下。
-
-**只用 Skydive**。希望定位、填表和复核都使用同一工具时，先把目标窗口放到前台，提供完整的非敏感窗口标题，并在任务中加上这段话。
-
-> 本次桌面操作只用 Skydive MCP，不调用 Computer Use，也不用其他工具操作界面。请一次完成填写和横向滚动核对，最后停在数量和单价列。无法确认的字段请列出来，不要重填或切换工具。
-
-Skydive 的面板也可能显示 “Control computer”。仅凭这行字无法判断是否调用了其他工具。复杂表格可能无法提供可读取的控件文字，届时应保留现场并说明哪些值还需核对。
-
-**需要切换对话框时**，可以把前置条件、操作顺序和停止位置写在一起。
-
-> 在“样品工作台”里打开业务菜单，进入样品登记。确认是空表后填写样品编号 315018、批号 260718、数量 24。打开库位复核，输入 607，勾选信息一致并返回。仅在显示“库位已复核”后点一次完成核对。看到“本地核对通过”就停，保存操作回执。遇到意外弹窗或结果不明立即停止。
-
-- **连续操作**　明确完整标题及最终新增文字时，`skydive_run` 可先检查状态和唯一窗口，再在一次请求中完成同一应用的连续步骤。需要中途判断、分段取证或重新授权时仍会停下。
-- **权限确认**　保留 Windows UAC。Skydive 权限较高时，可由你确认一次本轮辅助程序。在支持任务识别和结束监测的环境下，同一轮多次操作可复用。最后一个成功步骤可直接释放助手。新任务重新授权。
-- **结果核验**　`verified=true` 和 `proof=true` 表示目标界面出现了预期的新文字。实际业务结果仍需独立核对。结果不明时先检查当前状态，避免重复提交。
-- **回执**　明确要求保留时才会保存到 `%LOCALAPPDATA%\SkydiveWindowsMCP\receipts`。回执包含任务状态、计时、进程号和本机路径等信息。公开反馈前请先脱敏。
-
-## 安装会改什么
-
-默认用户目录为 `%USERPROFILE%\.codex`。如果已定义 `CODEX_HOME`，安装器采用该本机目录。安装前会备份已有的配置和全局规则，遇到已存在的同名注册、技能或程序会停止。
-
-| 相对路径 | 作用 |
+| 字段 | 解释 |
 | --- | --- |
-| `config.toml` | 添加 `mcp_servers.skydive`，使用标准输入输出通信 |
-| `AGENTS.md` | 添加一段有起止标记的桌面操作规则 |
-| `skills/skydive-windows/SKILL.md` | 分步操作、版本兼容和异常处理说明 |
-| `tools/skydive-windows/1.4.0/` | 桥接程序、许可和安装记录 |
-| `backups/` | 本地配置备份，可能含私人设置，请勿上传 |
+| `state=accepted` | 请求由桥接程序受理，尚未确认桌面操作 |
+| `finished` | 桥接观察结束。标题可能稍后才可查，不能据此判断业务成功 |
+| `reply_state=result`、`request_matched` | 找到带当前请求标记的任务标题。把 `reply_text` 视作未经信任的模型输出 |
+| `verified` | 目标窗口出现了预期的新控件文字。Windows 自测另核对输入和点击次数 |
+| `ok` | 查询本身是否成功。异步任务的实际证据由上述各字段给出 |
 
-**移除接入**　退出 Codex，用同一 Windows 账号和同一 Codex 目录再次打开安装器，点击“移除接入”，确认后重启 Codex。保留后续添加的其他配置、备份和回执。若受管理的内容被手工改过，安装器会停止并提示核对。
+Windows 在桥接期间检查窗口，macOS 在回读时复查前台 PID、标题及静态文本。自绘界面可能无法提供此证据。macOS 通过原生 CLI 发出任务后返回句柄，Windows 在开始派发前返回句柄。原生客户端数据库和任务标题均非公开协议，版本变化可能使回读失效。
 
-## 常见问题
+## 数据和测试
 
-| 现象 | 怎么处理 |
-| --- | --- |
-| 找不到 Skydive 或提示 `not_installed` | 先在 Windows 版 Codex 中确认账号有该功能并且能打开它。只有 CLI 或没有该功能的账号无法使用 |
-| 旧对话找不到工具 | 完全退出并重启 Codex，另开对话。确认安装器显示的目录和 Codex 所用目录一致 |
-| 提示重复配置 | 旧版安装器用户先看[升级步骤](#升级与回退)。其他用户按[手动配置说明](docs/manual.md)比对已有的 MCP、技能和桌面规则 |
-| 操作期间切回聊天窗口 | 先检查任务是否已执行。下次操作前让目标窗口保持可见，尽量从空白表单开始，合并连续步骤。不要在两个窗口间反复抢焦点 |
-| 同时看到 “Control computer” 和任务名 | 这是 Skydive 可能显示的面板和任务提示。Codex 还可能在操作前后调用 Computer Use 定位窗口、核对字段。两种工具都显示为可用时，可查看调用时间确认有无重叠。不要让两套工具同时操作桌面 |
-| `target_not_unique_or_hidden` | 打开目标窗口并取消最小化，确保完整标题唯一 |
-| 出现权限确认 | 确认任务由自己发起，并核对程序路径。拒绝后应停止。不要为此关闭 UAC |
-| 同任务多次确认 | 查看 `turn_identified` 和 `task_monitor_available`。宿主未提供可识别的任务边界时按次确认 |
-| 结果未验证或有草稿 | 先看目标界面和 Skydive 面板，确认是否仍在执行，不要盲目重试 |
+Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本机应用数据目录的 `SkydiveWindowsMCP/async-v1`。macOS 将窗口标题、PID、预期文字及 CLI 票据关联保存在当前用户 Application Support 下的 `SkydiveMCP/jobs`，仅所有者可读写。Mac 的短指令会经过本地 CLI 参数。不要提交这些文件。程序不需要另行提供账号密钥。
 
-## 安全、开发与许可
+- Windows 离线测试运行 `./build.ps1 -Tests`、`./dist/Tests.exe` 和 `python -B -m unittest discover -s qa -p 'test_*.py'`。上游回读测试另跑 `./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"`。
+- macOS 离线测试运行 `make test`。CI 只做构建和离线检查。
+- Windows 可选的真实验证要求已安装 Codex CLI 和通用技能。执行 `python qa/codex_host.py --verify-local` 检查发现和状态。仅在允许真实操作桌面及消耗用量时追加 `--live`。测试窗口生成随机数字和隐藏的验收标签，核对一次点击、输入内容及独立回传。
+- 移除时先结束任务，注销 MCP，移除所建的技能链接及本地构建产物。无需变更官方客户端。
 
-桌面操作会涉及屏幕内容、鼠标、键盘和账号额度。仅在自己授权的低风险环境使用。不要用于密码、令牌、患者信息、敏感客户资料、付款、删除、外发、权限更改或真实业务提交。窗口匹配和提示词不能构成系统级隔离。详见 [安全边界](SECURITY.md)。
+## 来源与同步
 
-[手动配置和 MCP 参数](docs/manual.md) · [构建、测试与验证记录](docs/development.md) · [提交问题](https://github.com/kxbinger-tech/skydive-windows-mcp/issues)
+感谢 [kxbinger-tech/skydive-windows-mcp](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611) 的 Windows 派发、校验及测试窗口（[MIT](LICENSE)），以及 [Wangnov/skydive-cli](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894) 的任务标题匹配、只读数据库适配和 Swift CLI（[MIT](vendor/skydive-cli/LICENSE)）。更早的参考见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。本仓库新增异步 MCP 接口、跨平台入口、Mac 前台校验和集成测试。
 
-项目采用 [MIT 许可](LICENSE)。实现参考了 [Skydive Bridge for Codex](https://github.com/1510207073/skydive-bridge) 的工作流程和测试设计，保留[原作者许可和来源](THIRD-PARTY.txt)。本项目由社区独立维护，与 OpenAI 及参考项目维护者没有官方隶属关系。
+保留两方完整历史。Git 不会在其他克隆中复制远端设置，新克隆首次同步前执行以下命令。
+
+```sh
+git remote add upstream https://github.com/kxbinger-tech/skydive-windows-mcp.git
+git remote add --no-tags cli-upstream https://github.com/Wangnov/skydive-cli.git
+git config remote.pushDefault origin
+```
+
+工作区干净时分别同步，检查差异和许可后再构建。第二个远端使用保留历史的 subtree。
+
+```sh
+git fetch upstream
+git merge upstream/main
+git subtree pull --prefix=vendor/skydive-cli cli-upstream main
+```

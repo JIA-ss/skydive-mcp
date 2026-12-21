@@ -16,3 +16,7 @@ __pycache__/
 native-*/
 MCP-test-*/
 windowtest-*/
+*.sqlite*
+*.bin
+*.local.json
+.DS_Store

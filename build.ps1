@@ -8,6 +8,8 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
   if(!(Test-Path -LiteralPath .\dist)){New-Item -ItemType Directory -Path .\dist | Out-Null}
   $sources=@(Get-ChildItem -LiteralPath .\src -File -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+  # Compile the upstream read-only store and reply matcher, not its CLI or input adapter.
+  $sources+=@('vendor\skydive-cli\windows\TaskStore.cs','vendor\skydive-cli\windows\Ticket.cs')
   & $csc @opts /out:dist\SkydiveMCP.exe @sources
   if($LASTEXITCODE -ne 0){throw 'MCP build failed'}
   if($Tests){

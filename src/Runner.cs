@@ -121,6 +121,7 @@ namespace SkydiveBridge {
        }
        using(var demo=q.Demo?new Demo(q.Timeout+108):null){
           if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
+          if(job.Async!=null)job.Async.Bind(q);
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           var panel=PanelView.Get();
           bool launch=ShouldLaunch(panel.overlay!=IntPtr.Zero,panel.pid>0&&SkydiveUI.Host(panel.pid)!=IntPtr.Zero);
@@ -256,6 +257,7 @@ namespace SkydiveBridge {
        using(var rw=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true})
        using(var rr=new StreamReader(pipe,Encoding.UTF8,false,2048,true)){
                D payload=new D{{"demo",q.Demo},{"title",q.Title},{"timeout_sec",q.Timeout},{"cancel",q.CancelTrial}};
+               if(q.ReplyTag!=null)payload["reply_tag"]=q.ReplyTag;
                if(q.Demo)payload["code"]=demo.Code;
                else{
                   payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
@@ -304,6 +306,7 @@ namespace SkydiveBridge {
                    q=Requested.Parse("skydive_run",d);
                    if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
                }
+               if(d.ContainsKey("reply_tag"))q.ReplyTag=Json.Str(d,"reply_tag");
                var target=new Target(q);
                using(var callingProcess=Process.GetProcessById(pid))
                using(var receipt=new ManualResetEvent(false)){

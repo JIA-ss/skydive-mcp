@@ -1,0 +1,31 @@
+name: Offline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: make test
+      - name: Check MCP discovery without a desktop
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 -I -B skydive_mcp.py | grep skydive_result
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          ./build.ps1 -Tests
+          ./dist/Tests.exe
+          if ($LASTEXITCODE) { throw 'Bridge tests failed' }
+          ./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"
+          python -B -m unittest discover -s qa -p 'test_*.py'

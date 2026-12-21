@@ -12,7 +12,7 @@ namespace SkydiveBridge {
     internal static D Inspect(bool busy,TurnScope scope,string title,out Target target){
        target=null;
        var reply=Runner.Status(busy);
-       reply["bridge_version"]="1.4.0";
+       reply["bridge_version"]="1.5.0";
        if(title!=null)target=FindTarget(reply,title);
        reply["task_uac_enabled"]=Server.TaskUac;reply["no_uac"]=Server.NoUac;
        reply["turn_identified"]=scope!=null;
