@@ -1,0 +1,49 @@
+name: PyPI
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "向 PyPI 发布当前 main 版本"
+        required: true
+        type: boolean
+        default: false
+permissions: {}
+concurrency: skydive-cli-pypi
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch the tested wheels from the matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release download "v$version" -p '*.whl' -p SHA256SUMS -D dist
+          cd dist
+          test "$(ls *.whl | wc -l)" -eq 2
+          grep ' \+skydive_cli-.*\.whl$' SHA256SUMS | sha256sum --check
+          rm SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'Wangnov/skydive-cli'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: packages
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
