@@ -37,6 +37,27 @@ namespace SkydiveBridge {
        Check(test,rejected);
     }
     [STAThread] public static void Main(){
+       var tagged=new Requested{Title="Example",Action="Check the label",ReplyTag="0123456789ABCDEF"};
+       Check("tagged request is deterministic",tagged.Prompt()==tagged.Prompt()&&tagged.Prompt().Contains(tagged.ReplyTag));
+       Check("normal request keeps its original prompt",!new Requested{Title="Example",Action="Check"}.Prompt().Contains("task title"));
+       tagged.ReplyTag="not a valid tag";
+       bool refused=false;
+       try{tagged.Prompt();}catch(ApplicationException){refused=true;}
+       Check("untrusted tag cannot supply instructions",refused);
+       bool invalidId=false;
+       try{AsyncReceipt.Result("../job");}catch(ApplicationException e){invalidId=e.Message=="invalid_job_id";}
+       Check("job ID cannot select a path",invalidId);
+       var key=Guid.NewGuid().ToString("N");
+       var stored=AsyncReceipt.Create(key);
+       try{
+          Check("ack is not completion",false.Equals(AsyncReceipt.Result(key)["finished"]));
+          stored.Finish(new D{{"state","idle_unverified"},{"submitted",false},{"verified",false},{"ok",false},{"diagnostic","omit"}});
+          var got=AsyncReceipt.Result(key);
+          Check("lookup success and UI failure remain distinct",true.Equals(got["ok"])&&false.Equals(got["operation_ok"])&&false.Equals(got["verified"]));
+          Check("do not persist diagnostics",!got.ContainsKey("diagnostic"));
+       }finally{
+          System.IO.File.Delete(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkydiveWindowsMCP","async-v1",key+".bin"));
+       }
        var s=new Sim();
        var r=Run(s,()=>true);
        Check("existing text is not evidence",!s.staged&&!s.submitted&&!(bool)r["verified"]);

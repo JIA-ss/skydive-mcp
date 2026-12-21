@@ -100,7 +100,7 @@ class Contract(unittest.TestCase):
                     dict(id=3, method="tools/call", params={"name": "skydive_result",
                                                          "arguments": {"job_id": "../"}})]
         wire = "".join(json.dumps(dict(r, jsonrpc="2.0"))+"\n" for r in requests)
-        p = subprocess.run([sys.executable, "-B", str(Path(m.__file__))], input=wire, text=True,
+        p = subprocess.run([sys.executable, "-B", str(Path(m.__file__))], input=wire, encoding="utf-8",
                            capture_output=True, check=True, timeout=15)
         replies = [json.loads(line) for line in p.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3])

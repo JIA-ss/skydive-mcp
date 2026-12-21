@@ -12,7 +12,12 @@ def build(root):
         txt=read(name)
         if name=='TurnScope.cs':txt=txt.replace('IdleSeconds=600','IdleSeconds=4')
         write(name,txt)
+    for name in ('TaskStore.cs','Ticket.cs'):
+        write(name,(base/'vendor/skydive-cli/windows'/name).read_text('utf-8-sig'))
     # Isolate receipt storage for this temporary test build.
+    write('AsyncReceipt.cs', read('AsyncReceipt.cs')
+          .replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")')
+          .replace('using(var db=new TaskStore(TaskStore.Locate())){db.HighWater();return true;}', 'return false;'))
     write('QuickRun.cs',read('QuickRun.cs').replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)','Environment.GetEnvironmentVariable("CODEX_HOME")'))
     s=read('Runner.cs')
     s=s[:s.index('       if(!Native.ActiveDesktop())return job.Reply')]+'''       if(!elevated)return job.Reply("integrity_mismatch");
@@ -98,7 +103,7 @@ def run(exe,no_uac=False):
             d=tool(a,args=dict(job,allow_uac=True))
             check('no-prompt mode cannot be overridden by a tool',d['state']=='integrity_mismatch' and not d['submitted'])
             return
-        check('five tools',len(recv(send('tools/list',{}))['result']['tools'])==5)
+        check('seven tools',len(recv(send('tools/list',{}))['result']['tools'])==7)
         check('untrusted arguments rejected','error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,turn_id=guid())})))
         check('no UAC mode',tool(a,args=dict(job,allow_uac=False))['state']=='integrity_mismatch')
         check('missing metadata uses one-shot',tool({})['helper_exited'])
