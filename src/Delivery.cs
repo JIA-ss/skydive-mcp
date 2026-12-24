@@ -392,6 +392,7 @@ namespace SkydiveBridge {
             D d=record.Result;
             foreach(var p in result)if(p.Key!="diagnostic")d[p.Key]=p.Value;
             d["finished"]=true;d["wall_ms"]=job.Age.ElapsedMilliseconds;
+            if(job.Cancelled)d["cancellation_requested"]=true;
             if(false.Equals(Json.Get(d,"submitted"))&&false.Equals(Json.Get(d,"draft_possible"))&&!true.Equals(Json.Get(d,"request_matched")))
                 d["reply_state"]="not_submitted";
             else Refresh(record,false,live);

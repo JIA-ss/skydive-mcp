@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.13.1
+# Windows 常驻桥接 1.13.2
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -63,7 +63,7 @@ r = skydive_chain(steps=[
 3. 检查回执的 `wake_armed`。已有任务在收件箱中且尚未启用提醒时，可在发起任务的终端用 `--arm-t3 JOB_ID`。只用原编号，不为提醒重新发送目标。
 4. 仅诊断时可运行 `--check-t3` 验证终端环境，或用 `--check-ticket-t3 TICKET` 消耗测试绑定。退出码 0 表示成功。两种检查均不会发送消息或操作桌面。
 
-观察进程最多等待 180 秒，在任务已提问、失败或完成后，检查原回合已空闲、没有待答请求或新回合，再向原线程发送一次只含编号和固定回读说明的消息。它可能启动一次模型调用。取消、用户接管、断开后宿主清理进程、CLI 不兼容、线程状态变化或超时都可能导致提醒跳过。该机制依赖本地 T3 CLI，状态检查和发送为分开的操作，无法保证必达。用户仍在操作或需授权时，不得以提醒作为继续执行的许可。
+观察进程最多等待 180 秒，在任务已提问、失败或完成后，检查原回合已空闲、没有待答请求或新回合，再向原线程发送一次只含编号和固定回读说明的消息。它可能启动一次模型调用。收到停止请求后，最终回执会记录 `cancellation_requested`。派发前取消、派发中取消和用户接管的任务均不再发起唤醒或接受补挂。已投递的消息无法撤回。断开后宿主清理进程、CLI 不兼容、线程状态变化或超时都可能导致提醒跳过。该机制依赖本地 T3 CLI，状态检查和发送为分开的操作，无法保证必达。用户仍在操作或需授权时，不得以提醒作为继续执行的许可。
 
 ### 原生会话预热和执行中补充
 
@@ -181,4 +181,4 @@ python qa\feature_checks.py
 
 唤醒回归使用临时模拟 CLI，验证同回合、跨进程、断开连接和去重。默认的 `feature_checks.py` 只检查正式程序的工具入口、读取与拒绝分支。用户允许占用前台、屏幕共享和消耗用量后，可另行运行 `python qa\feature_checks.py --live`。它会先核实桌面状态，再启动两个临时窗口，通过 MCP 检查标注和控件，逐窗执行并独立核对输入和点击次数。不会修改速度或推理档位。
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.1`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.2`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

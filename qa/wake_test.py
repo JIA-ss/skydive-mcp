@@ -160,6 +160,32 @@ exit /b 7
     cmd("--prepare-t3", expected=4)
     print("PASS no message on pending request, changed run or takeover")
 
+    for action in ("cancel-before", "cancellable"):
+        state()
+        with bridge(host) as c:
+            c.call(10, "send", instruction=action, window_title="Fixture", target_pid=1, wait_ms=0, wake_t3=True)
+            ack = c.tool(10)
+            assert ack["wake_armed"]
+            job = ack["job_id"]
+            if action == "cancel-before":
+                flag = root / "preparing.flag"
+                wait_for(lambda: flag.exists() and flag.read_text() == job)
+            else:
+                wait_for(lambda: job in log.read_text("utf-8"))
+            c.call(11, "stop")
+            assert c.tool(11)["state"] == "cancellation_requested"
+            c.call(12, "result", job_id=job, wait_ms=5000)
+            result = c.tool(12, timeout=7)
+            assert result["finished"] and result["cancellation_requested"]
+            assert result["state"] == ("cancelled_before_send" if action == "cancel-before" else "cancelled")
+            assert result["submitted"] == (action == "cancellable")
+            assert (job in log.read_text("utf-8")) == result["submitted"]
+        cmd("--arm-t3", job, expected=3)
+        state("completed")
+        time.sleep(2.25)
+        assert len(messages()) == 3 and not (root / "jobs" / (job + ".wake")).exists()
+    print("PASS explicit stop before and after submit suppresses delivery and late re-arm")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Skydive Wake-") as directory:

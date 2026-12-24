@@ -23,7 +23,13 @@ namespace SkydiveBridge {
         job.Events.Arm(q,text=>File.Exists("visible.txt")&&File.ReadAllText("visible.txt")==text);
         return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
     }
-    public string Prepare(){return null;}
+    public string Prepare(){
+        if(goal.Action=="cancel-before"){
+            File.WriteAllText("preparing.flag",job.Token);
+            if(!System.Threading.SpinWait.SpinUntil(()=>job.Cancelled,5000))return "fixture_timeout";
+        }
+        return null;
+    }
     public string Stage(string text){prompt=text;return null;}
     public void Submit(){
         var message=new{prompt=prompt,tag=goal.Tag,id=job.Token};

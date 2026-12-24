@@ -60,7 +60,13 @@ namespace SkydiveBridge {
             return Decide(t,thread,run)=="wait";
         }catch{return false;}
     }
+    internal static bool Suppressed(D d){
+        var state=Json.Str(d,"state");
+        return state=="cancelled"||state=="cancelled_before_send"||state=="manual_takeover"||
+            true.Equals(Json.Get(d,"cancellation_requested"))||Json.Str(d,"event")=="takeover"||Json.Str(d,"reply_state")=="takeover";
+    }
     internal static bool Event(D d){
+        if(Suppressed(d))return false;
         return true.Equals(Json.Get(d,"finished"))||Json.Str(d,"reply_state")=="question"||
             true.Equals(Json.Get(d,"question_pending"))||Json.Str(d,"reply_state")=="failed";
     }
@@ -87,12 +93,17 @@ namespace SkydiveBridge {
                         if(!Inbox.Exists(token)){Thread.Sleep(300);continue;}
                         var r=Inbox.Read(token);
                         if(DateTime.UtcNow-r.Created.ToUniversalTime()>TimeSpan.FromMinutes(4))return;
-                        if(Json.Str(r.Result,"event")=="takeover"||Json.Str(r.Result,"state")=="cancelled")return;
+                        if(Suppressed(r.Result))return;
                         if(!Event(r.Result)){Thread.Sleep(450);continue;}
                         var action=Decide(Command(null),thread,run);
                         if(action=="skip")return;
                         if(action=="wait"){Thread.Sleep(1500);continue;}
-                        Deliver(token,Inbox.Root,thread,run,()=>Command(null),text=>Command(text));
+                        Deliver(token,Inbox.Root,thread,run,delegate{
+                            var current=Command(null);
+                            // A stop, resolved question or takeover may have
+                            // arrived during the two host status checks.
+                            return Event(Inbox.Read(token).Result)?current:null;
+                        },text=>Command(text));
                         return;
                     }
                 }finally{single.ReleaseMutex();}
@@ -102,7 +113,7 @@ namespace SkydiveBridge {
     internal static int Arm(string token){
         try{
             var r=Inbox.Read(token);
-            if(DateTime.UtcNow-r.Created.ToUniversalTime()>TimeSpan.FromMinutes(3))return 3;
+            if(Suppressed(r.Result)||DateTime.UtcNow-r.Created.ToUniversalTime()>TimeSpan.FromMinutes(3))return 3;
             var w=new Wake();
             if(!w.Bind())return 4;
             return w.Start(token)?0:5;

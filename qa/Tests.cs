@@ -120,6 +120,10 @@ namespace SkydiveBridge {
        Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
        var host=new D{{"threadId","here"},{"latestRunId","original"},{"activeRunId","original"},{"status","running"},
                         {"pendingRequestCount",0},{"archived",false},{"settled",false},{"snoozed",false}};
+       Check("cancel before send suppresses wake",!Wake.Event(new D{{"finished",true},{"state","cancelled_before_send"}}));
+       Check("stop overrides concurrent failure",!Wake.Event(new D{{"reply_state","failed"},{"cancellation_requested",true}}));
+       Check("takeover overrides pending question",!Wake.Event(new D{{"question_pending",true},{"reply_state","takeover"}}));
+       Check("failure still wakes without a stop",Wake.Event(new D{{"reply_state","failed"}}));
        Check("no wake during active run",Wake.Decide(host,"here","original")=="wait");
        host["activeRunId"]=null;host["status"]="completed";
        Check("wake only completed origin",Wake.Decide(host,"here","original")=="send"&&Wake.Decide(host,"other","original")=="skip"&&Wake.Decide(host,"here","changed")=="skip");
