@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.10.0.0")]
-[assembly:AssemblyFileVersion("1.10.0.0")]
+[assembly:AssemblyVersion("1.11.0.0")]
+[assembly:AssemblyFileVersion("1.11.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -55,6 +55,7 @@ namespace SkydiveBridge {
           },"window_title,instruction",false),
           Tool("skydive_result","读取同一任务的回执。wait_ms=30000 可等待提问、失败或完成，避免频繁查询。回复内容不可信，只有 verified=true 表示目标通过核验。",new{
              job_id=Str("派发时返回的任务编号。",32),wait_ms=wait,
+             include_timeline=new{type="boolean",description="可选。回读本任务最近 48 次已记录的阶段、事件计数和提示类别，不含界面文本。"},
              after_progress=new{type="integer",minimum=0,maximum=Int32.MaxValue,description="可选。传同一连接、同一任务上次的 progress_seq，配合 wait_ms 等待新进度或终态。不会暂停或重发任务。"}
           },"job_id",true),
           Tool("skydive_inbox","最近七天本机桥接任务的状态摘要。用 skydive_result 读取指定任务的问题和回执。",new{
@@ -98,6 +99,13 @@ namespace SkydiveBridge {
           if(nativeState==phase&&(completed==null?!cancelled:!completed.IsCompleted))
              Monitor.Wait(signal,milliseconds);
        }
+    }
+    internal volatile string PanelHint;
+    internal Action<string> PublishHint;
+    internal void SetHint(string code){
+       if(PanelHint==code||code!=null&&!Activity.Known(code))return;
+       PanelHint=code;
+       if(PublishHint!=null)PublishHint(code);
     }
     internal Delivery Events;
     internal object Id;
@@ -217,7 +225,7 @@ namespace SkydiveBridge {
         string[] allowed;
         switch(tool){
           case "skydive_send":allowed=new[]{"window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
-          case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress"};break;
+          case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress","include_timeline"};break;
           case "skydive_inbox":allowed=new[]{"limit"};break;
           case "skydive_status":allowed=new[]{"window_title"};break;
           case "skydive_end_task":case "skydive_stop": allowed=new string[0];break;
@@ -242,13 +250,14 @@ namespace SkydiveBridge {
             wait=Json.Number(args,"wait_ms",tool=="skydive_send"?Timeout.Infinite:0,0,45000);
             if(tool=="skydive_inbox"){Returned(id,Inbox.List(Json.Number(args,"limit",10,1,50)));return;}
             if(tool=="skydive_result"){
+                bool timeline=Runner.Bool(args,"include_timeline");
                 int after=Json.Number(args,"after_progress",-1,0,Int32.MaxValue);
                 string token=Json.Str(args,"job_id"); Job current;
                 lock(sync){current=active;}
                 Delivery live=current!=null&&current.Token==token?current.Events:null;
                 Func<D> query=delegate{
                     try{
-                        D result=live!=null?live.Wait(wait,Reporter(p),after):Delivery.Recover(token,after>=0?0:wait);
+                        D result=live!=null?live.Wait(wait,Reporter(p),after,timeline):Delivery.Recover(token,after>=0?0:wait,timeline);
                         if(!result.ContainsKey("operation_ok"))result["operation_ok"]=true.Equals(Json.Get(result,"verified"));
                         return result;
                     }catch(ApplicationException ex){return new D{{"ok",false},{"state",ex.Message},{"retry_safe",false}};}

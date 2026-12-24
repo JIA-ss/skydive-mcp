@@ -38,6 +38,34 @@ namespace SkydiveBridge {
        Check(test,rejected);
     }
     [STAThread] public static void Main(){
+       var trail=new Record{Result=new D{{"reply_text","private"},{"progress_message","private"}}};
+       for(int i=0;i<=Record.Capacity;i++){
+          trail.Result["progress_seq"]=i;
+          trail.Remember();trail.Remember();
+       }
+       var history=new D();trail.IncludeTimeline(history);
+       Check("bounded per-task timeline contains no reply or message",trail.Truncated&&trail.Timeline.Count==Record.Capacity&&
+          (int)trail.Timeline[0]["progress_seq"]==1&&!Json.Make(history).Contains("private"));
+       var pulse=new Activity();
+       var running=new D{{"reply_state","pending"},{"native_hint","search"}};
+       Check("label classification never returns user content",Activity.ActionHint("正在查找 sensitive")== "search"&&
+          Activity.ActionHint("Checking private")== "check"&&Activity.ActionHint("OK do something")==null&&
+          Activity.Notice("Task stopped for safety")=="safety_block"&&Activity.Notice("other text")==null);
+       Check("a new observation starts the quiet clock",!pulse.Observe(running,5430,null)&&
+          !pulse.Observe(running,20429,null)&&!running.ContainsKey("quiet"));
+       Check("quiet transition fires once and is not a question",pulse.Observe(running,20430,null)&&
+          !pulse.Observe(running,21200,null)&&true.Equals(running["quiet"])&&Json.Str(running,"reply_state")=="pending");
+       Check("notice clears quiet state and takes precedence",pulse.Observe(running,21201,"usage")&&
+          !running.ContainsKey("quiet")&&Json.Str(running,"activity_hint")=="usage");
+       running["reply_state"]="question";
+       Check("terminal signals cannot carry live hints",!pulse.Observe(running,55000,"paused")&&!running.ContainsKey("activity_hint"));
+       var helperJob=new Job();
+       using(var stream=new System.IO.StreamReader(new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes("!type\n!slow\n{\"id\":\"x\"}\n")))){
+          Check("helper hints are separate from the JSON receipt",Assistant.ReadOutcome(stream,helperJob).Result=="{\"id\":\"x\"}"&&helperJob.PanelHint=="slow");
+       }
+       using(var stream=new System.IO.StreamReader(new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes("!not allowed\n")))){
+          Check("helper cannot relay free text as a hint",Assistant.ReadOutcome(stream,helperJob).Result==null&&helperJob.PanelHint=="slow");
+       }
        var tagged=new Requested{Title="Example",Action="Check the label",Tag="0123456789ABCDEF"};
        Check("tagged request is deterministic",tagged.Prompt()==tagged.Prompt()&&tagged.Prompt().Contains(tagged.Tag));
        Check("normal request keeps its original prompt",!new Requested{Title="Example",Action="Check"}.Prompt().Contains("task title"));

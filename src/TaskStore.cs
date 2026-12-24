@@ -19,6 +19,7 @@ internal sealed class TaskStore : IDisposable {
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_prepare_v2(IntPtr db,byte[] sql,int n,out IntPtr stmt,IntPtr tail);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_step(IntPtr stmt);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_finalize(IntPtr stmt);
+    [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern double sqlite3_column_double(IntPtr stmt,int i);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern long sqlite3_column_int64(IntPtr stmt,int i);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern IntPtr sqlite3_column_blob(IntPtr stmt,int i);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_column_bytes(IntPtr stmt,int i);
@@ -81,18 +82,23 @@ internal sealed class TaskStore : IDisposable {
             return sqlite3_column_int64(s,0);
         } finally { sqlite3_finalize(s); }
     }
-    // The activity feed is optional. Only aggregate counts leave SQLite.
+    // The activity feed is optional. Only aggregate counts and relative times leave SQLite.
     // A single command may have several results, and none proves UI success.
-    internal bool Activity(TaskRow row,out int commands,out int results) {
-        commands=results=0;
-        if(row==null || row.id<=0 || !(row.created>0))return false;
+    internal void Activity(TaskRow row,Dictionary<string,object> snapshot) {
+        if(row==null || row.id<=0 || !(row.created>0))return;
         IntPtr stmt=IntPtr.Zero;
         try {
             Check(sqlite3_busy_timeout(db,10));
             stmt=Prepare(@"SELECT count(CASE WHEN kind='command' THEN 1 END),
-                                  count(CASE WHEN kind='command_result' THEN 1 END)
+                                  count(CASE WHEN kind='command_result' THEN 1 END),
+                                  count(CASE WHEN kind='reasoning' THEN 1 END),
+                                  min(CASE WHEN kind='command' THEN created END)-?1,
+                                  min(CASE WHEN kind='command_result' THEN created END)-?1,
+                                  max(CASE WHEN kind='command' THEN created END)-?1,
+                                  max(CASE WHEN kind='command_result' THEN created END)-?1,
+                                  max(CASE WHEN kind='reasoning' THEN created END)-?1
                 FROM history_items
-                WHERE created>=?1 AND kind IN ('command','command_result')
+                WHERE created>=?1 AND created<=?1+300 AND kind IN ('command','command_result','reasoning')
                 AND CASE WHEN length(record)<=1048576 AND json_valid(CAST(record AS TEXT))
                     THEN json_type(CAST(record AS TEXT),'$.task_ids')='array'
                     AND EXISTS (SELECT 1 FROM json_each(CAST(record AS TEXT),'$.task_ids') AS task
@@ -100,11 +106,28 @@ internal sealed class TaskStore : IDisposable {
                     ELSE 0 END");
             Check(sqlite3_bind_double(stmt,1,row.created));
             Check(sqlite3_bind_int64(stmt,2,row.id));
-            if(sqlite3_step(stmt)!=100)return false;
-            commands=checked((int)sqlite3_column_int64(stmt,0));
-            results=checked((int)sqlite3_column_int64(stmt,1));
-            return true;
-        }catch{return false;}
+            if(sqlite3_step(stmt)!=100)return;
+            // Retention must not rewind a live cursor or increase a known first-event time.
+            string[] counts={"native_commands","native_results","native_reasoning_events"};
+            string[] timings={"first_command_after_creation_ms","first_result_after_creation_ms"};
+            string[] kinds={"command","command_result","reasoning"};
+            string latest=null;
+            double newest=-1;
+            bool advanced=false;
+            for(int i=0;i<counts.Length;i++){
+                int n=checked((int)sqlite3_column_int64(stmt,i));
+                object prior;
+                snapshot.TryGetValue(counts[i],out prior);
+                if(n>Convert.ToInt32(prior))advanced=true;
+                snapshot[counts[i]]=Math.Max(Convert.ToInt32(prior),n);
+                var at=sqlite3_column_double(stmt,i+5);
+                if(n>0&&at>=newest){latest=at==newest?"multiple":kinds[i];newest=at;}
+                if(i>=timings.Length||n==0)continue;
+                int ms=checked((int)Math.Round(sqlite3_column_double(stmt,i+3)*1000));
+                if(!snapshot.TryGetValue(timings[i],out prior)||Convert.ToInt32(prior)>ms)snapshot[timings[i]]=ms;
+            }
+            if(advanced&&latest!=null)snapshot["last_native_event"]=latest;
+        }catch{ /* An absent or incompatible history table leaves task matching intact. */ }
         finally{if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);}
     }
     internal List<TaskRow> Read(Ticket ticket) {

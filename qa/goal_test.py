@@ -50,13 +50,13 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.10.0"
+    assert init["serverInfo"]["version"] == "1.11.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
     for key in ("skydive_send", "skydive_run"):
         assert {"constraints", "done_when"} <= set(schema[key]["properties"])
-    assert "after_progress" in schema["skydive_result"]["properties"]
+    assert {"after_progress","include_timeline"} <= set(schema["skydive_result"]["properties"])
     assert schema["skydive_send"]["properties"]["instruction"]["maxLength"] == 800
     base = dict(window_title="Fixture", target_pid=1, done_when="看见标记", constraints="只读")
     log = tmp / "submissions.jsonl"
@@ -121,11 +121,35 @@ def exercise(p, db, tmp):
         c.call(105, "result", job_id=first["id"], after_progress=seq, wait_ms=30000)
         assert c.tool(105)["progress_seq"] == reply["progress_seq"]
         assert "private-data" not in json.dumps([c.progress, step, reply]) and first["tag"] not in str(c.progress)
-        print("PASS task-scoped live counts, cursor wake, privacy, no duplicate dispatch")
+        assert reply["first_command_after_creation_ms"] == reply["first_result_after_creation_ms"] == 500
+        activity("reasoning", [111])
+        activity("reasoning", [1], created=999)
+        activity("reasoning", [1], created=1002)
+        c.call(115, "result", job_id=first["id"], after_progress=reply["progress_seq"], wait_ms=30000)
+        thinking = c.tool(115)
+        assert thinking["native_reasoning_events"] == 1 and "private-data" not in str(thinking)
+        assert thinking["last_native_event"] == "reasoning"
+        assert thinking["native_commands"] == thinking["native_results"] == 1
+        print("PASS task-scoped events, native timing, cursor wake, privacy, no duplicate dispatch")
     else:
         print("No native SQLite JSON support, using phase updates")
     # Optional read-only markers run independently of counters and never enter the prompt.
     assert "phase-" not in first["prompt"]
+    c.call(116, "result", job_id=first["id"])
+    baseline = c.tool(116)
+    publish(1, first, "running", "正在查找 private-window")
+    c.call(117, "result", job_id=first["id"], after_progress=baseline["progress_seq"], wait_ms=5000)
+    hint = c.tool(117)
+    assert hint["activity_hint"] == "search" and "private-window" not in str([hint,c.progress])
+    publish(1, first, "paused", "private label")
+    c.call(118, "result", job_id=first["id"], after_progress=hint["progress_seq"], wait_ms=5000)
+    paused = c.tool(118)
+    assert paused["activity_hint"] == "paused" and paused["next_action"] == "wait_for_event"
+    assert not paused["verified"] and "private label" not in str(paused)
+    publish(1, first, "running")
+    c.call(119, "result", job_id=first["id"], after_progress=paused["progress_seq"], wait_ms=5000)
+    assert "activity_hint" not in c.tool(119)
+    print("PASS title to category, pause to resume, no raw text")
     c.call(107, "result", job_id=first["id"])
     before_marker = c.tool(107)
     c.call(108, "result", job_id=first["id"], after_progress=before_marker["progress_seq"], wait_ms=30000)
@@ -138,11 +162,26 @@ def exercise(p, db, tmp):
     assert seen_again["seen_markers"] == [2, 1] and "phase-" not in str([seen_again, c.progress])
     assert seen_again["next_action"] == "wait_for_event" and not seen_again["finished"]
     print("PASS optional markers in observation order, no leaked text or premature completion")
-    time.sleep(15.5)
-    c.call(5, "result", job_id=first["id"])
+    c.call(120, "result", job_id=first["id"], after_progress=seen_again["progress_seq"], wait_ms=30000)
+    quiet = c.tool(120, timeout=20)
+    assert quiet["quiet"] and quiet["no_progress_ms"] >= 15000 and 3 not in c.out
+    assert quiet["next_action"] == "wait_for_event" and not quiet["verified"]
+    c.call(121, "result", job_id=first["id"], after_progress=quiet["progress_seq"], wait_ms=480)
+    assert c.tool(121)["progress_seq"] == quiet["progress_seq"]
+    publish(1, first, "running", "Checking private-field")
+    c.call(122, "result", job_id=first["id"], after_progress=quiet["progress_seq"], wait_ms=5000)
+    resumed = c.tool(122)
+    assert not resumed.get("quiet") and resumed["activity_hint"] == "check" and "private-field" not in str(resumed)
+    print("PASS quiet wake, single transition, activity recovery without replay")
+    c.call(5, "result", job_id=first["id"], include_timeline=True)
     progress = c.tool(5)
     assert 3 not in c.out and progress["next_action"] == "wait_for_event"
     assert progress["reply_state"] == "pending" and not progress["finished"]
+    assert "timeline" not in resumed and not progress["timeline_truncated"]
+    assert any(p.get("quiet") for p in progress["timeline"])
+    assert {p.get("activity_hint") for p in progress["timeline"]} >= {"paused","check","search"}
+    assert [p["progress_seq"] for p in progress["timeline"]] == list(range(progress["progress_seq"]+1))
+    assert all(fragment not in str(progress["timeline"]) for fragment in ("private","phase-A","reply_text",first["tag"]))
     assert len(log.read_bytes().splitlines()) == 1
     publish(1, first, "done", "OK found")
     verified = c.tool(3)
@@ -150,6 +189,12 @@ def exercise(p, db, tmp):
     assert verified["progress_state"] == "verified" and verified["progress_seq"] > seq
     c.call(106, "result", job_id=first["id"], after_progress=verified["progress_seq"], wait_ms=30000)
     assert c.tool(106)["next_action"] == "done"
+    c.call(123, "result", job_id=first["id"], include_timeline=True)
+    replay = c.tool(123)
+    assert replay["timeline"][-1]["progress_state"] == "verified"
+    assert "found" not in str(replay["timeline"]) and "private" not in str(replay["timeline"])
+    assert replay["timeline"][:len(progress["timeline"])] == progress["timeline"]
+    print("PASS live and durable timeline, read-only with no text")
     db.execute("DROP TABLE history_items")
     db.commit()
     assert verified["seen_markers"] == [2, 1]
@@ -174,9 +219,11 @@ def exercise(p, db, tmp):
     assert answer["next_action"] == "ask_user" and answer["reply_text"] == "选择哪个？"
     assert not answer["ok"] and not answer["verified"] and answer["progress_state"] == "question"
     time.sleep(.6)
-    c.call(8, "result", job_id=task["id"])
+    c.call(8, "result", job_id=task["id"], include_timeline=True)
     again = c.tool(8)
     assert again["finished"] and not again["stop_attempted"] and again["next_action"] == "ask_user"
+    assert not any("quiet" in p or "seen_markers" in p for p in again["timeline"])
+    assert "选择" not in str(again["timeline"])
     print("PASS async send, question interrupts 30s wait, persistence")
 
     c.call(9, "send", instruction="short", expected_text="Marker", **base)
@@ -194,10 +241,10 @@ def exercise(p, db, tmp):
     time.sleep(.6)
     c.call(11, "send", instruction="failure", **base)
     task = submitted(5)
-    publish(5, task, "failed", "NO unavailable")
+    publish(5, task, "failed", "NO unavailable", "focus_changed")
     result = c.tool(11)
     assert result["next_action"] == "inspect" and result["reply_text"] == "unavailable"
-    assert result["event"] == "failed" and not result["ok"]
+    assert result["event"] == "failed" and not result["ok"] and result["native_notice"] == "focus_changed"
     print("PASS takeover and failure interrupt default waits")
 
     time.sleep(.6)

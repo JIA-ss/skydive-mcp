@@ -31,7 +31,7 @@ namespace SkydiveBridge {
     }
  }
  internal static class Resident {
-    internal const string Version="1.10.0";
+    internal const string Version="1.11.0";
     internal static bool Notify,Warm;
     static volatile string startup="disabled";
     // A session-local marker lives until the last eager MCP connection exits.
@@ -55,6 +55,7 @@ namespace SkydiveBridge {
         result["ui_access"]=pid!=0&&issue==null;
         result["warm_state"]=startup;result["local_notifications"]=Notify;
         result["progress_supported"]=true;
+        result["activity_supported"]=true;result["timeline_limit"]=Record.Capacity;result["quiet_notice_ms"]=Activity.QuietMs;
         result["goal_limit"]=Requested.GoalLimit;result["prompt_limit"]=Requested.PromptLimit;
         result["async_supported"]=true;result["goal_supported"]=true;result["send_wait"]="event";
         result["result_store"]=Delivery.StoreAvailable();
@@ -111,6 +112,8 @@ namespace SkydiveBridge {
             case "result":return "已收到回复，实际结果仍需核对。";
             case "takeover":return "检测到用户接管，已停止自动操作。";
             case "not_sent":return "指令未发出，请检查目标窗口和权限。";
+            case "quiet":return "至少 15 秒未观察到新进度，任务可能仍在运行，请勿重发。";
+            case "notice":return "Skydive 显示需要关注的状态，请查看面板，勿重复操作。";
             case "waiting":return "任务仍在等待，请查看 Skydive 是否需要确认。";
             default:return "任务遇到问题或状态不明，请先核对，勿重复操作。";
         }

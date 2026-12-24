@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.10.0
+# Windows 常驻桥接 1.11.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -34,6 +34,18 @@
 
 若已知中间界面会显示哪些非敏感控件，可给 `skydive_send` 或 `skydive_run` 传 `progress_markers=["查询结果","项目详情"]`。最多 5 项，每项为不重复的完整控件文字，最多 100 个 UTF-16 代码单元。普通权限进程在匹配到运行中的任务后，约每 500 毫秒只读检查原目标窗口，命中后只返回 `seen_markers` 序号，第一项为 1。序号按观察顺序累计，控件可能原本就存在，瞬时变化或自绘控件也可能漏检。该选项不改变发送的指令，不参与完成判定。最终核验仍使用 `expected_text`。
 
+### 任务活动和提醒
+
+`skydive_status` 返回 `activity_supported=true` 时，同一任务已有的进度等待会收到以下额外信息。任务库和面板提供的信息随客户端版本、显示语言和任务而异。桥接不会打开麦克风或建立第二个模型会话。
+
+- `native_reasoning_events` 统计与本任务关联的推理事件数。`last_native_event` 包含 `command`、`command_result`、`reasoning` 或时间相同的 `multiple`。这些记录不能确定操作对象、思考内容或完成度。
+- `first_command_after_creation_ms` 和 `first_result_after_creation_ms` 从原生任务创建时刻算起，分别记录已观察到的最早命令、最早结果的相对时间。与从 MCP 任务开始计时的 `dispatch_ms`、`matched_ms` 分开使用。首条命令可能是观察，首次输入须通过目标窗口独立计时。
+- `activity_hint` 将可识别的任务标题或面板提示归为 `search`、`check`、`type`、`paused`、`connection`、`safety_check` 等固定类别。`native_notice` 和 `last_panel_notice` 可辅助判断结束原因。缺少信号时省略，提示可能延迟、过期或与实际步骤不一致。遇到用量或授权提示，交由用户处理。
+- 对已匹配的运行中任务，`no_progress_ms` 表示距上次观测到变化的时间。超过 `quiet_notice_ms`（默认 15000 毫秒）时更新进度并标记 `quiet=true`。检测到新进度会清除此标记。启用 `--notify` 时，每个任务最多弹一次静默提醒，暂停等需关注的提示每类最多提醒一次。任务可能仍在运行，不因此暂停、续期、重发或代替用户确认。
+- 需要回看时调用 `skydive_result(job_id, include_timeline=true)`。`timeline` 按序保留最近 48 个状态快照，`timeline_truncated=true` 表示早期记录已移除。可与 `after_progress` 同用，返回保留范围内的全部快照。断线后用同一编号回读已保存的记录，仍以最新 `next_action` 处理。旧回执可能没有时间线。
+
+活动统计参考 [Agent Speed](https://github.com/zoefix/agent-speed/blob/7c3a6373a0f688965d553614e3e44c872e9bafeb/windows/src/AgentSpeed.Core/Monitoring/SkydiveTimeline.cs) 和 [Skydive Tracker](https://github.com/Mint-Security/open-kitchen/tree/fc56f1f9ee583a6329a9fc50bec4f5b6b694597d/tools/skydive-tracker)。静默提醒借鉴 [ChatGPT Skydive Status](https://github.com/virtualvisionlabs/chatgpt-skydive-status/tree/d4815b6782a94a1fe59e3d28c2dc77004d1a597c)。本实现只使用匹配的任务元数据、原窗口标记和原生提示，独立实现，不需要额外常驻工具。
+
 ### 焦点交接与诊断
 
 Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接只在提交后 450 毫秒内尝试一次交还焦点。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
@@ -60,7 +72,7 @@ Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务�
 ### 通知、恢复与计时
 
 - 任务进行中，桥接监听本地 SQLite 写入日志的变化并只读检查匹配的任务。若事件丢失，每约 200 毫秒补查一次。无法监听文件时改用 100 毫秒间隔。匹配依据包括派发前记录的库、递增行号、完整指令摘要、随机标记和提交 ID。只解析包含本任务标记的记录。问题、结果和失败的标题标记分别为 `ASK`、`OK`、`NO`。原生应用未写入预期回执时，可能只能返回状态。任意原生对话框里的问题无法保证获取。
-- 派发约 20 秒仍未匹配任务时提醒一次。已匹配并正常运行的任务保持静默。面板结束后仍缺回执时最多再观察约 30 秒。Windows 通知只显示编号前缀和通用状态，无法唤醒已结束的 T3 回合。
+- 派发约 20 秒仍未匹配任务时提醒一次。已匹配的任务按上面的活动规则提醒。面板结束后仍缺回执时最多再观察约 30 秒。Windows 通知只显示编号前缀和通用状态，无法唤醒已结束的 T3 回合。
 - 连接中断后可用 `skydive_inbox` 查看最近七天的状态摘要，按原编号回读。记录使用 Windows 当前用户 DPAPI 加密，存放在 `%LOCALAPPDATA%\SkydiveWindowsMCP\jobs-v1`，后续任务结束时清理过期记录。
 - `session_panel_enabled` 表示是否启用连接内复用，`task_helper_active` 表示助手当前是否存活，实际是否复用以本次回执的 `helper_reused` 为准。只读状态不会延长助手的空闲期限。
 
@@ -93,4 +105,4 @@ python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.10.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.11.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

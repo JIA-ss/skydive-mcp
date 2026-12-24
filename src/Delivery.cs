@@ -16,6 +16,26 @@ namespace SkydiveBridge {
     public Ticket Ticket {get;set;}
     public D Result {get;set;}
     public DateTime Created {get;set;}
+    public List<D> Timeline {get;set;}
+    public bool Truncated {get;set;}
+    internal const int Capacity=48;
+    // Store only local classifications, counters and relative times. Never copy
+    // the entire response, the native task title or the text of a question.
+    static readonly string[] fields={"progress_seq","progress_ms","progress_state","native_commands","native_results",
+        "native_reasoning_events","last_native_event","activity_hint","quiet","seen_markers","native_notice","last_panel_notice"};
+    internal void Remember(){
+        if(Timeline==null)Timeline=new List<D>();
+        var point=new D();
+        foreach(var key in fields)if(Result.ContainsKey(key))point[key]=Result[key];
+        if(Timeline.Count>0&&Object.Equals(Timeline[Timeline.Count-1]["progress_seq"],point["progress_seq"]))return;
+        if(Timeline.Count==Capacity){Timeline.RemoveAt(0);Truncated=true;}
+        Timeline.Add(point);
+    }
+    internal void IncludeTimeline(D output){
+        if(Timeline==null)return;
+        output["timeline"]=Timeline.ToArray();
+        output["timeline_truncated"]=Truncated;
+    }
  }
  internal static class Inbox {
 #if SKYDIVE_FIXTURE
@@ -91,6 +111,8 @@ namespace SkydiveBridge {
     readonly Job job;
     readonly Record record;
     string notified;
+    readonly Activity activity=new Activity();
+    readonly HashSet<string> alerts=new HashSet<string>();
     bool durable;
     internal Delivery(Job j){
         job=j;
@@ -98,6 +120,7 @@ namespace SkydiveBridge {
             {"job_id",j.Token},{"state","running"},{"reply_state","unconfirmed"},{"retry_safe",false},
             {"progress_seq",0},{"progress_state","dispatching"},{"progress_message","正在核对目标并派发"},{"progress_ms",0},
             {"verified",false},{"ok",true},{"finished",false}}};
+        record.Remember();
     }
     internal static bool StoreAvailable(){
         try{using(var db=new TaskStore(TaskStore.Locate())){db.HighWater();return true;}}catch{return false;}
@@ -128,13 +151,16 @@ namespace SkydiveBridge {
                 d["request_matched"]=row!=null;d["reply_state"]=state;
                 if(reply!=null)d["reply_text"]=reply;
                 if(row!=null)d["retry_safe"]=false;
-                if(activity&&row!=null&&!Interrupt(state)){
-                    int commands,results;
-                    if(db.Activity(row,out commands,out results)){
-                        // Retention or a transient read failure must not rewind a live cursor.
-                        d["native_commands"]=Math.Max(Convert.ToInt32(Json.Get(d,"native_commands")),commands);
-                        d["native_results"]=Math.Max(Convert.ToInt32(Json.Get(d,"native_results")),results);
+                if(row!=null){
+                    string hint=Activity.Notice(row.reason)??Activity.Notice(row.state);
+                    if(state=="pending"){
+                        hint=hint??Activity.ActionHint(row.title);
+                        if(hint!=null)d["native_hint"]=hint;else d.Remove("native_hint");
+                    }else{
+                        d.Remove("native_hint");
+                        if(hint!=null)d["native_notice"]=hint;
                     }
+                    if(activity)db.Activity(row,d);
                 }
             }
         }catch{d["store_error"]=true;d["retry_safe"]=false;}
@@ -153,7 +179,7 @@ namespace SkydiveBridge {
         string stage,message;
         if(state=="manual_takeover"||phase=="takeover"){stage="takeover";message="用户已接管";}
         else if(phase=="question"){stage="question";message="Skydive 需要补充信息";}
-        else if(phase=="failed"){stage="failed";message="Skydive 报告失败";}
+        else if(phase=="failed"){stage="failed";message="Skydive 报告失败"+Activity.Failure(d);}
         else if(state=="cancelled"){stage="cancelled";message="任务已取消";}
         else if(state=="worker_unconfirmed"){stage="unknown";message="原连接状态待核实";}
         else if(true.Equals(Json.Get(d,"finished"))){
@@ -162,19 +188,18 @@ namespace SkydiveBridge {
             else {stage="review";message="执行已结束，需核实结果";}
         }else if(phase=="result"||phase=="unverified"){stage="verifying";message="已收到原生结束信号，正在核验窗口";}
         else if(phase=="pending"){
-            stage="running";message="Skydive 已收到任务";
-            if(d.ContainsKey("native_commands")){
-                message+="，已记录 "+d["native_commands"]+" 条命令、"+d["native_results"]+" 条结果";
-            }
+            stage="running";message="Skydive 已收到任务"+Activity.Describe(d);
             var seen=Json.Get(d,"seen_markers") as int[];
             if(seen!=null)message+="，已见界面标记 "+String.Join("、",seen);
         }else return false;
+        if(stage!="running"){d.Remove("quiet");d.Remove("activity_hint");d.Remove("native_hint");}
         if(message==Json.Str(d,"progress_message"))return false;
         d["progress_seq"]=Convert.ToInt32(Json.Get(d,"progress_seq"))+1;
         d["progress_ms"]=elapsed;d["progress_state"]=stage;d["progress_message"]=message;
         return true;
     }
     void Persist(){
+        record.Remember();
         try{Inbox.Write(job.Token,record);durable=true;}catch{durable=false;}
     }
     // WAL changes wake this job without a polling round trip through the model.
@@ -210,12 +235,18 @@ namespace SkydiveBridge {
                 if(before!=seen.Count)lock(gate){
                     if(!Observing())return;
                     record.Result["seen_markers"]=seen.ToArray();
+                    ObserveActivity(record.Result);
                     UpdateProgress(record.Result,job.Age.ElapsedMilliseconds);
                     Persist();Monitor.PulseAll(gate);
                 }
                 if(seen.Count<markers.Length)Thread.Sleep(500);
             }
         }catch{ /* An unavailable control must not affect the desktop job. */ }
+    }
+    void ObserveActivity(D d){
+        if(!activity.Observe(d,job.Age.ElapsedMilliseconds,job.PanelHint)||job.Cancelled)return;
+        string reason=true.Equals(Json.Get(d,"quiet"))?"quiet":Json.Str(d,"activity_hint");
+        if(alerts.Add(reason))Resident.Alert(job.Token,reason=="quiet"?"quiet":"notice");
     }
     void Watch(string[] markers,Func<string,bool> visible){
         bool waiting=false;
@@ -237,6 +268,7 @@ namespace SkydiveBridge {
                         if(true.Equals(d["request_matched"])&&!d.ContainsKey("matched_ms"))d["matched_ms"]=job.Age.ElapsedMilliseconds;
                         if(Terminal(d))d["reply_ms"]=job.Age.ElapsedMilliseconds;
                     }
+                    ObserveActivity(d);
                     if(UpdateProgress(d,job.Age.ElapsedMilliseconds)||last!=phase){
                         Persist();Monitor.PulseAll(gate);
                     }
@@ -319,7 +351,7 @@ namespace SkydiveBridge {
             }
         }catch{}
     }
-    internal D Wait(int ms,Action<string> progress=null,int after=-1){
+    internal D Wait(int ms,Action<string> progress=null,int after=-1,bool timeline=false){
         var clock=Stopwatch.StartNew();
         int reported=-1;
         for(;;){
@@ -333,8 +365,14 @@ namespace SkydiveBridge {
                     var copy=new D(d);
                     if(ms==0&&!finished&&!interrupt)copy["state"]="accepted";
                     copy["durable"]=durable;
-                    if(!finished)copy["elapsed_ms"]=job.Age.ElapsedMilliseconds;
+                    if(!finished){
+                        long now=job.Age.ElapsedMilliseconds;
+                        copy["elapsed_ms"]=now;
+                        if(Json.Str(d,"reply_state")=="pending"&&d.ContainsKey("last_activity_ms"))
+                            copy["no_progress_ms"]=Math.Max(0,now-Convert.ToInt64(d["last_activity_ms"]));
+                    }
                     Describe(copy);
+                    if(timeline)record.IncludeTimeline(copy);
                     return copy;
                 }
                 if(progress==null||reported==current){Monitor.Wait(gate,(int)left);continue;}
@@ -345,7 +383,7 @@ namespace SkydiveBridge {
             progress(message);
         }
     }
-    internal static D Recover(string id,int ms){
+    internal static D Recover(string id,int ms,bool timeline=false){
         var clock=Stopwatch.StartNew();
         do{
             Record data;
@@ -364,6 +402,7 @@ namespace SkydiveBridge {
                 if(!true.Equals(d["finished"])){d["state"]="worker_unconfirmed";d["retry_safe"]=false;}
                 Describe(d);
                 if(d.ContainsKey("progress_seq"))UpdateProgress(d,Convert.ToInt64(Json.Get(d,"progress_ms")));
+                if(timeline)data.IncludeTimeline(d);
                 return d;
             }
             Thread.Sleep(200);

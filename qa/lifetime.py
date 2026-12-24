@@ -16,7 +16,7 @@ def build(root):
             txt=txt.replace('return Native.ActiveDesktop()&&panelPid>0&&Native.IsSkydive(panelPid);', 'return panelPid==1;')
             txt=txt.replace('panelPid=Native.ProcessId()', 'panelPid=1')
         write(name,txt)
-    for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Delivery.cs','AsyncReceipt.cs'):
+    for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Activity.cs','Delivery.cs','AsyncReceipt.cs'):
         write(name,read(name).replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")'))
     write('QuickRun.cs',read('QuickRun.cs').replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)','Environment.GetEnvironmentVariable("CODEX_HOME")'))
     s=read('Runner.cs')

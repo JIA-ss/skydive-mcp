@@ -326,6 +326,17 @@ namespace SkydiveBridge {
        if(words.Length==2)job.NativeState=words[1];
        return true;
     }
+    // The helper can only publish fixed hints. The final JSON still has to
+    // pass the job-token check. Keep the heartbeat and cancellation concurrent.
+    internal static async System.Threading.Tasks.Task<string> ReadOutcome(StreamReader input,Job job){
+        for(;;){
+            string line=await input.ReadLineAsync().ConfigureAwait(false);
+            if(String.IsNullOrEmpty(line)||line[0]!='!')return line;
+            string code=line.Substring(1);
+            if(code.Length>0&&!Activity.Known(code))return null;
+            job.SetHint(code.Length==0?null:code);
+        }
+    }
     static D Exchange(NamedPipeServerStream pipe,Job job,Demo demo,Requested q,Target target){
        using(var rw=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true})
        using(var rr=new StreamReader(pipe,Encoding.UTF8,false,2048,true)){
@@ -335,7 +346,7 @@ namespace SkydiveBridge {
                if(job.Cancelled)return job.Reply("cancelled_before_send");
                job.Submitted=true; // until the helper confirms the exact outcome, do not retry.
                rw.WriteLine(Json.Make(payload));
-               var msg=rr.ReadLineAsync();
+               var msg=ReadOutcome(rr,job);
                msg.ContinueWith(delegate(System.Threading.Tasks.Task<string> completed){job.Wake();},
                    System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously);
                var clock=Stopwatch.StartNew();
@@ -394,6 +405,7 @@ namespace SkydiveBridge {
                        if(!ApplyHeartbeat(line,j,receipt))break;
                     }}catch{}j.Cancelled=true;
                   }));listen.IsBackground=true;listen.Start();
+                  if(!q.Demo)j.PublishHint=hint=>writer.WriteLine("!"+hint);
                   var ui=new SkydiveUI(j,q.Demo,target);
                   D r=Workflow.Execute(j,q,ui,()=>!callingProcess.HasExited&&target.Valid(),()=>receipt.WaitOne(0));
                   ui.Finish();ui.Describe(r);if(q.Demo)r["diagnostic"]=ui.Debug;else r["slow_connection"]=ui.Debug.ContainsKey("slow_connection");r["assistant_level"]=Native.Mine;

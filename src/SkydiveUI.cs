@@ -13,7 +13,10 @@ namespace SkydiveBridge {
  internal class ViewState {
     internal AutomationElement Editor,Stop,SubmitButton,Host,Expand;
     internal IntPtr EditorHost,SubmitHost;
-    internal string Value;
+    internal string Value,Notice,Working;
+    internal string Hint {
+       get{return Notice??(Error?"connection":Slow?"slow":Busy?Working:null);}
+    }
     internal bool Busy,Voice,Visible,Collapsed,Slow,Error;
     internal int Count;
     internal List<string> Controls=new List<string>();
@@ -32,7 +35,7 @@ namespace SkydiveBridge {
        foreach(var property in new[]{AutomationElement.IsOffscreenProperty,AutomationElement.IsPasswordProperty,
            AutomationElement.ProcessIdProperty,AutomationElement.ControlTypeProperty,AutomationElement.NameProperty,
            AutomationElement.ClassNameProperty,AutomationElement.IsEnabledProperty,AutomationElement.IsKeyboardFocusableProperty,
-           AutomationElement.HasKeyboardFocusProperty})request.Add(property);
+           AutomationElement.HasKeyboardFocusProperty,AutomationElement.AutomationIdProperty})request.Add(property);
        using(request.Activate())return root.FindAll(TreeScope.Descendants,Condition.TrueCondition);
     }
     internal static ViewState Capture(PanelView panel){
@@ -55,6 +58,13 @@ namespace SkydiveBridge {
             var t=cur.ControlType;
             var name=(cur.Name??"").Trim();
             var label=name.ToLowerInvariant();
+            if(t==ControlType.Text){
+               if(cur.AutomationId=="WorkingTitle")st.Working=Activity.ActionHint(name);
+               else{
+                  var warning=Activity.Notice(name);
+                  if(warning!=null&&!Activity.Urgent(st.Notice))st.Notice=warning;
+               }
+            }
             if(t==ControlType.Button&&Regex.IsMatch(label,@"^(control computer|控制电脑|控制计算机)$")){st.Collapsed=true;st.Expand=child;}
             if(Regex.IsMatch(label,@"slow connection|网络缓慢|连接缓慢"))st.Slow=true;
             if(Regex.IsMatch(label,@"connection failed|connection error|couldn.t connect|can.t connect|disconnected|unable to connect|reconnecting|连接失败|无法连接|连接断开|出现错误|try again later|timed out"))st.Error=true;
@@ -107,6 +117,7 @@ namespace SkydiveBridge {
        result["panel_cleanup"]=cleanup;
        result["panel_expanded"]=Debug.ContainsKey("expanded");
        if(handoff!=null){result["focus_handoff"]=handoff;result["handoff_ms"]=handoffMs;}
+       if(Debug.ContainsKey("last_notice"))result["last_panel_notice"]=Debug["last_notice"];
        if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
        if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
     }
@@ -310,6 +321,10 @@ namespace SkydiveBridge {
            Debug[st.Busy?"working_controls":"activity_controls"]=st.Controls.ToArray();
        }
        if(st.Voice||(!string.IsNullOrEmpty(st.Value)&&st.Value!=draft)){handedBack=true;return "manual_takeover";}
+       if(!isTest&&job.Submitted&&!job.Cancelled){
+          job.SetHint(st.Hint);
+          if(st.Hint!=null&&st.Hint!=st.Working)Debug["last_notice"]=st.Hint;
+       }
        if(st.Busy)Debug["active_seen"]=true;
        if(!st.Busy&&Debug.ContainsKey("active_seen"))Debug["end_controls"]=st.Controls.ToArray();
        if(st.Busy)return "working";
