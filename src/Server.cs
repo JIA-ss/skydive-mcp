@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.13.0.0")]
-[assembly:AssemblyFileVersion("1.13.0.0")]
+[assembly:AssemblyVersion("1.13.1.0")]
+[assembly:AssemblyFileVersion("1.13.1.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -56,7 +56,7 @@ namespace SkydiveBridge {
            constraints=limits,done_when=done,expected_text=Str("预期完整文字",100),expected_texts=expectations,expected_control=control,task_note=note,timeout_sec=runTime}};
        return new[]{
           Tool("skydive_preferences","不传参数只读当前配置。修改须用户明确指定，原生设置已在前台并展开对应选项。不会改写配置文件。",new{
-              setting=new{type="string",@enum=new[]{"action_speed","model_speed","reasoning"}},value=Str("可见的英文档位，小写",20),
+              setting=new{type="string",@enum=new[]{"action_speed","model_speed","reasoning"}},value=Str("档位英文标识，小写。可匹配对应的中文选项",20),
               confirmed=new{type="boolean",description="仅用户已明确同意本次修改时设为 true。"}},"",false),
           Tool("skydive_annotate","本地透明标注。先核对前台窗口，传入唯一控件文字和短标签，不点击。clear 仅清除本连接的本地标注。",new{
               mode=new{type="string",@enum=new[]{"point","outline","note","clear"}},window_title=Str("窗口标题",160),
@@ -77,6 +77,7 @@ namespace SkydiveBridge {
              expected_texts=expectations,expected_control=control,task_note=note,context_job_id=Str("同连接上一个已核验任务的编号，传递其明确保存的备注。",32),
              answer_to=Str("已结束的普通提问编号。仅在原窗口核实后，instruction 明确指定答复和未完成步骤，另建关联任务；禁止重做。",32),
              guide_mode=new{type="string",@enum=new[]{"point","draw","note","clear"},description="请求 Skydive 用原生指示、绘图、便签或清除功能。不要与 session_mode 同用。"},
+             wake_ticket=Str("T3 未向 MCP 传入线程环境时使用同版 --prepare-t3 返回的一次性绑定，须同时指定 wake_t3=true 和 wait_ms=0。",44),
              wake_t3=new{type="boolean",description="异步任务结束或提问时尝试唤醒已空闲的原 T3 回合，需宿主支持。"},
              session_mode=new{type="string",@enum=new[]{"live","warmup"},description="可选。明确指定 PID。live 正常开始并允许执行中补充。warmup 开始真实屏幕共享并消耗额度，先观察并等待约 10 秒，收到首次补充再合并发送 instruction。两种模式默认立即返回。"},
              wait_ms=wait,timeout_sec=runTime,allow_uac=new{type="boolean",description="允许请求由用户本人确认的系统授权。"}
@@ -292,7 +293,7 @@ namespace SkydiveBridge {
           case "skydive_chain":allowed=new[]{"steps","allow_uac"};break;
           case "skydive_verify":allowed=new[]{"window_title","target_pid","expected_text","expected_texts","expected_control"};break;
           case "skydive_steer":allowed=new[]{"job_id","revision","question_id","target_pid","window_title","instruction"};break;
-          case "skydive_send":allowed=new[]{"expected_texts","expected_control","wake_t3","guide_mode","task_note","context_job_id","answer_to","session_mode","window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
+          case "skydive_send":allowed=new[]{"expected_texts","expected_control","wake_t3","wake_ticket","guide_mode","task_note","context_job_id","answer_to","session_mode","window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
           case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress","include_timeline"};break;
           case "skydive_inbox":allowed=new[]{"limit"};break;
           case "skydive_status":allowed=new[]{"window_title"};break;
@@ -303,6 +304,7 @@ namespace SkydiveBridge {
         }
         if(args.Keys.Except(allowed).Any()){Fail(id,-32602,"Unexpected argument");return;}
         if((args.ContainsKey("background")&&!(args["background"] is bool))||
+           (args.ContainsKey("wake_t3")&&!(args["wake_t3"] is bool))||
            (args.ContainsKey("allow_uac")&&!(args["allow_uac"] is bool))||
            (args.ContainsKey("cancel")&&!(args["cancel"] is bool))||
            (args.ContainsKey("draft_only")&&!(args["draft_only"] is bool))||
@@ -322,8 +324,12 @@ namespace SkydiveBridge {
                 else lock(sync)Returned(id,active==null?Sessions.VisibleNote(args):LiveSession.Rejected("busy"));
                 return;
             }
-            if(tool=="skydive_send"&&Runner.Bool(args,"wake_t3")){
-                if(wait!=0||!new Wake().Available){Returned(id,LiveSession.Rejected("wake_unavailable"));return;}
+            if(tool=="skydive_send"){
+                bool wake=Runner.Bool(args,"wake_t3");
+                if(args.ContainsKey("wake_ticket")&&!wake){Returned(id,LiveSession.Rejected("wake_opt_in_required"));return;}
+                if(wake&&(wait!=0||!args.ContainsKey("wake_ticket")&&!new Wake().Available)){
+                    Returned(id,LiveSession.Rejected("wake_unavailable"));return;
+                }
             }
             if(tool=="skydive_steer"){
                 Job current;lock(sync)current=active;
@@ -388,11 +394,18 @@ namespace SkydiveBridge {
           try{Sessions.Resolve(j,args);}catch(ApplicationException ex){Returned(id,LiveSession.Rejected(ex.Message));return;}
           if(tool=="skydive_send"||tool=="skydive_run"||Runner.Bool(args,"background"))j.Events=new Delivery(j);
           if(tool=="skydive_send"&&Runner.Bool(args,"wake_t3")){
-             var w=new Wake();
-             if(!w.Bind()){Returned(id,LiveSession.Rejected("wake_binding_failed"));return;}
-             if(!w.Start(j.Token)){Returned(id,LiveSession.Rejected("wake_start_failed"));return;}
+             if(args.ContainsKey("wake_ticket")){
+                 if(!Wake.Attach(Json.Str(args,"wake_ticket"),j.Token)){
+                     Returned(id,LiveSession.Rejected("wake_ticket_invalid"));return;
+                 }
+             }else{
+                 var w=new Wake();
+                 if(!w.Bind()){Returned(id,LiveSession.Rejected("wake_binding_failed"));return;}
+                 if(!w.Start(j.Token)){Returned(id,LiveSession.Rejected("wake_start_failed"));return;}
+             }
              j.Events.WakeArmed();
           }
+          Sessions.Forget();
           Annotations.Clear();
           j.Worker=new Thread(new ThreadStart(delegate{Work(j,tool,args);}));
           j.Worker.IsBackground=true;j.Worker.SetApartmentState(ApartmentState.STA);
@@ -404,8 +417,13 @@ namespace SkydiveBridge {
     }
     [STAThread]internal static int Main(string[] args){
         Native.SetProcessDPIAware();
+        try{
+            if(args.Length==1&&args[0]=="--prepare-t3")return Wake.Prepare();
+            if(args.Length==2&&args[0]=="--check-ticket-t3")return Wake.Attach(args[1],Guid.Empty.ToString("N"))?0:4;
+            if(args.Length==3&&args[0]=="--receive-t3")return Wake.Receive(args[1],args[2]);
+            if(args.Length==3&&args[0]=="--wake-t3")return Wake.Run(args[1],args[2]);
+        }catch{return 6;}
         if(args.Length==2&&args[0]=="--arm-t3")return Wake.Arm(args[1]);
-        if(args.Length==2&&args[0]=="--wake-t3")return Wake.Run(args[1]);
         if(args.Length==1&&args[0]=="--check-t3")return new Wake().Bind()?0:4;
         if(args.Length==3&&args[0]=="--panel-task"){try{return TaskHelper.Run(args[1],args[2]);}catch{return 86;}}
         if(args.Length==3&&args[0]=="--panel-once"){try{return Assistant.Run(args[1],args[2]);}catch{return 86;}}

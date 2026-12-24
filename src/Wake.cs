@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using D=System.Collections.Generic.Dictionary<string,object>;
@@ -11,11 +12,20 @@ namespace SkydiveBridge {
  internal sealed class Wake {
     readonly string thread,cli;
     string run;
+    static string ExpectedCli {
+        get{
+#if SKYDIVE_FIXTURE && GOAL_FIXTURE
+            return Path.Combine(Environment.CurrentDirectory,"test-cli","t3.cmd");
+#else
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".t3","bin","t3.cmd");
+#endif
+        }
+    }
     internal Wake(){
         Guid id;
         string path=Environment.GetEnvironmentVariable("T3CODE_CLI_PATH");
         if(!Guid.TryParseExact(Environment.GetEnvironmentVariable("T3CODE_THREAD_ID"),"D",out id)||id==Guid.Empty||
-           !String.Equals(path,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".t3","bin","t3.cmd"),StringComparison.OrdinalIgnoreCase)||
+           !String.Equals(path,ExpectedCli,StringComparison.OrdinalIgnoreCase)||
            !File.Exists(path)||path.IndexOfAny(new[]{'%','!','"','\r','\n'})>=0)return;
         cli=path;thread=id.ToString("D");
     }
@@ -98,18 +108,93 @@ namespace SkydiveBridge {
             return w.Start(token)?0:5;
         }catch{return 6;}
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct StartupInfo {
+        internal int size;
+        internal IntPtr reserved,desktop,title;
+        internal int x,y,width,height,columns,rows,fill,flags;
+        internal short show,reservedSize;
+        internal IntPtr data,input,output,error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo {
+        internal IntPtr process,thread;
+        internal int pid,tid;
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern bool CreateProcessW(string path,StringBuilder args,IntPtr processAttributes,IntPtr threadAttributes,
+        bool inherit,uint flags,IntPtr environment,string directory,ref StartupInfo startup,out ProcessInfo process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    int Spawn(string option,string token){
+        // A detached watcher must inherit no handles. Framework Process.Start
+        // can otherwise keep the caller's output pipes open until timeout.
+        var path=System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var args=new StringBuilder("\""+path+"\" "+option+" "+token+" "+Convert.ToBase64String(Encoding.UTF8.GetBytes(run)));
+        var startup=new StartupInfo{size=Marshal.SizeOf(typeof(StartupInfo))};
+        ProcessInfo child;
+        const uint noWindow=0x08000000;
+        if(!CreateProcessW(path,args,IntPtr.Zero,IntPtr.Zero,false,noWindow,IntPtr.Zero,null,ref startup,out child))return 0;
+        CloseHandle(child.thread);CloseHandle(child.process);
+        return child.pid;
+    }
     internal bool Start(string token){
+        try{return Spawn("--wake-t3",token)>0;}catch{return false;}
+    }
+    // The terminal can see the host thread while a sandboxed stdio server may
+    // not. Hand over only a fresh job ID, never a thread ID, text or a CLI path.
+    static string Ready(string nonce){return @"Local\SkydiveMCP-Prepare-"+nonce;}
+    internal static int Prepare(){
+        var w=new Wake();
+        if(!w.Bind())return 4;
+        var nonce=Guid.NewGuid().ToString("N");
+        using(var ready=new EventWaitHandle(false,EventResetMode.AutoReset,Ready(nonce)))
+        {
+            int pid=w.Spawn("--receive-t3",nonce);
+            if(pid==0||!ready.WaitOne(3500))return 5;
+            Console.WriteLine(pid+"."+nonce);return 0;
+        }
+    }
+    internal static bool Attach(string ticket,string job){
         try{
-            var info=new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location,"--wake-t3 "+token){
-                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
-            info.EnvironmentVariables["SKYDIVE_WAKE_ORIGIN"]=run;
-            using(var p=Process.Start(info))return p!=null;
+            var parts=ticket.Split('.');int pid;
+            if(parts.Length!=2||ticket.Length>44||!Assistant.Parent(parts[1],parts[0],out pid))return false;
+            using(var pipe=Assistant.Connect("wake-"+parts[1],pid,400)){
+                var bytes=Encoding.ASCII.GetBytes(job+"\n");
+                pipe.Write(bytes,0,bytes.Length);pipe.Flush();
+                var reply=new byte[1];
+                var read=pipe.ReadAsync(reply,0,1);
+                return read.Wait(3500)&&read.Result==1&&reply[0]==1;
+            }
         }catch{return false;}
     }
-    internal static int Run(string token){
+    internal static int Receive(string nonce,string origin){
+        var w=new Wake();Guid n;
+        if(!w.Available||!Guid.TryParseExact(nonce,"N",out n))return 4;
+        w.run=Encoding.UTF8.GetString(Convert.FromBase64String(origin));
+        string token;
+        using(var pipe=Assistant.MakePipe("wake-"+nonce)){
+            var waiting=pipe.BeginWaitForConnection(null,null);
+            using(var ready=EventWaitHandle.OpenExisting(Ready(nonce)))ready.Set();
+            if(!waiting.AsyncWaitHandle.WaitOne(60000))return 5;
+            pipe.EndWaitForConnection(waiting);
+            if(!Assistant.SameClient(pipe))return 6;
+            using(var reader=new StreamReader(pipe,Encoding.ASCII,false,128,true)){
+                var read=reader.ReadLineAsync();
+                if(!read.Wait(1000))return 7;
+                token=read.Result;
+            }
+            Guid id;
+            if(!Guid.TryParseExact(token,"N",out id)||id.ToString("N")!=token||Inbox.Exists(token)||
+               Decide(w.Command(null),w.thread,w.run)!="wait")return 8;
+            pipe.WriteByte(1);pipe.Flush();
+        }
+        if(token!=Guid.Empty.ToString("N"))w.Watch(token);
+        return 0;
+    }
+    internal static int Run(string token,string origin){
         var w=new Wake();
         if(!w.Available)return 4;
-        w.run=Environment.GetEnvironmentVariable("SKYDIVE_WAKE_ORIGIN");
+        w.run=Encoding.UTF8.GetString(Convert.FromBase64String(origin));
         w.Watch(token);return 0;
     }
  }

@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.13.0"
+    assert init["serverInfo"]["version"] == "1.13.1"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -424,18 +424,33 @@ def exercise(p, db, tmp):
     done = watch(question,lambda x:x["finished"])
     assert done["can_continue_question"]
     origin=dict(target_pid=1,window_title="Fixture")
+    c.call(307,"send",answer_to=question["id"],target_pid=2,window_title="Second",instruction="wrong window")
+    assert c.tool(307)["state"]=="answer_target_or_scope_changed"
+    c.call(308,"send",answer_to="0"*32,instruction="wrong job",**origin)
+    assert c.tool(308)["state"]=="continuation_unavailable"
     c.call(208,"send",answer_to=question["id"],instruction="inspect section B only",
            expected_text="Marker", task_note="section B", **origin)
     answer = submitted(13)
     assert "do first action" not in answer["prompt"] and "只读" in answer["prompt"]
     assert "inspect section B only" in answer["prompt"]
+    db.executescript("CREATE TABLE file_task_refs(task_id INTEGER, name TEXT);"
+                     "INSERT INTO file_task_refs VALUES(15,'unrelated'),(16,'private-file');")
     publish(16,answer,"active")
     watch(answer,lambda x:x["reply_state"]=="pending")
+    db.execute("INSERT INTO file_task_refs VALUES(16,'another-file')")
     publish(16,answer,"done","OK B")
     done = c.tool(208)
     assert done["verified"] and done["answer_to"] == question["id"] and done["has_task_note"]
     c.call(209,"notes",job_id=answer["id"])
-    assert c.tool(209)["task_note"]=="section B"
+    notes=c.tool(209)
+    assert notes["task_note"]=="section B" and notes["native_file_count"]==2
+    assert not notes["native_contents_available"] and "private-file" not in str([notes,c.progress,done])
+    print("PASS only task-scoped file counts, no native file names or contents")
+    c.call(310,"send",window_title="Second",target_pid=2,context_job_id=answer["id"],instruction="X"*800)
+    assert c.tool(310)["state"]=="invalid_text"
+    c.call(309,"send",window_title="Second",target_pid=2,context_job_id=answer["id"],
+           instruction="wrong ticket",wake_t3=True,wake_ticket="bad",wait_ms=0)
+    assert c.tool(309)["state"]=="wake_ticket_invalid"
     c.call(210,"send",window_title="Second",target_pid=2,context_job_id=answer["id"],instruction="inspect",
            expected_text="Marker")
     carried = submitted(14)
@@ -473,7 +488,56 @@ def exercise(p, db, tmp):
     assert "指示箭头" in item["prompt"] and "禁止操作目标程序" in item["prompt"]
     publish(21,item,"done","OK shown")
     assert not c.tool(215)["verified"]
-    print("PASS native guidance never turns its own report into proof")
+    for index, (mode, phrase) in enumerate([("draw", "绘图标注"), ("note", "便签"), ("clear", "标注清除功能")]):
+        c.call(216,"send",instruction="show this field",guide_mode=mode,**origin)
+        item=submitted(19+index)
+        assert phrase in item["prompt"] and "禁止操作目标程序" in item["prompt"]
+        publish(22+index,item,"done","OK shown")
+        outcome=c.tool(216)
+        assert not outcome["verified"] and outcome["guide_mode"]==mode
+    c.call(217,"send",instruction="inspect",guide_mode="draw",session_mode="live",wait_ms=4000,**origin)
+    assert c.tool(217)["state"]=="invalid_guide_mode"
+    print("PASS all native guidance modes, no blind verification or live-session conflict")
+
+    c.call(218,"chain",steps=[dict(steps[0],expected_text="Absent"), steps[1]])
+    item=submitted(22)
+    publish(25,item,"done","OK claimed")
+    result=c.tool(218,timeout=12)
+    assert not result["verified"] and len(result["steps"])==1 and result["next_action"]!="done"
+    c.call(219,"chain",steps=[steps[0],steps[1],steps[0]])
+    item=submitted(23)
+    publish(26,item,"active")
+    time.sleep(.35)
+    publish(26,item,"done","OK verified")
+    item=submitted(24)
+    publish(27,item,"done","ASK Which branch?")
+    result=c.tool(219,timeout=12)
+    assert not result["verified"] and len(result["steps"])==2 and result["next_action"]=="ask_user"
+    assert len(log.read_bytes().splitlines())==24
+    print("PASS no third window after a question, no second window after missing proof")
+
+    c.call(220,"send",instruction="inspect",**origin)
+    item=submitted(25)
+    publish(28,item,"done","ASK Confirm payment?")
+    assert c.tool(220)["next_action"]=="ask_user"
+    halted=watch(item,lambda x:x["finished"])
+    assert not halted.get("can_continue_question")
+    c.call(221,"send",answer_to=item["id"],instruction="yes",**origin)
+    assert c.tool(221)["state"]=="continuation_unavailable"
+    assert len(log.read_bytes().splitlines())==25
+    print("PASS consent questions cannot be continued")
+
+    live=start(26,29,"live")
+    publish(29,live,"active","ASK Row A?")
+    first=watch(live,lambda x:x.get("question_pending"))
+    publish(29,live,"active","ASK Row B?")
+    second=watch(live,lambda x:x.get("question_seq")==2)
+    assert first["question_id"]!=second["question_id"]
+    assert steer(live,question_id=first["question_id"])["state"]=="question_changed"
+    publish(29,live,"done","OK stopped","user_takeover")
+    assert watch(live,lambda x:x["finished"])["next_action"]=="stop"
+    assert len(changes.read_bytes().splitlines())==4
+    print("PASS revised question invalidates previous answer and takeover ends steering")
 
 
 def run():

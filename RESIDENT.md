@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.13.0
+# Windows 常驻桥接 1.13.1
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -48,7 +48,7 @@ r = skydive_chain(steps=[
 - 前台已确认的标准控件可用 `skydive_annotate(mode="outline", window_title=title, target_pid=pid, anchor="验证", label="下一步")`。支持 `point`、`outline`、`note`，须唯一匹配非密码控件。透明标注不接受键鼠输入。默认 15 秒，支持 2 至 60 秒，焦点离开时关闭。用 `mode="clear"` 单独请求清除。只清除此连接创建的本地标注。
 - 自绘界面可用 `skydive_send` 的 `guide_mode` 请求原生 `point`、`draw`、`note` 或 `clear`，在 `instruction` 中描述标注。会使用原生模型和屏幕共享，不与 `session_mode` 合用。模型可能无法按要求显示标注，不能把返回标题视为画面证据。
 - `skydive_preferences()` 在唯一原生配置中只查 `action_speed`、`model_speed`、`reasoning`。返回 `unset` 表示未显式保存，`unknown` 表示不识别该值，`unavailable` 表示读不到兼容配置。这些值不能证明账号权益或运行中的模型档位。
-- 修改档位须用户明确要求并已知用量影响。仅当前台原生 Skydive 设置有对应的可访问英文下拉列表、已展开且精确可见时，传 `setting`、`value` 和 `confirmed=true` 尝试选择。选项示例为 `action_speed` 的 `fast` 或 `model_speed` 的 `fastest`。原生可能隐藏选项或不开放推理配置。没有可验证的控件就停止，不改写偏好文件，不解锁隐藏档位。参阅[官方设置与用量说明](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)。
+- 修改档位须用户明确要求并已知用量影响。仅当前台原生 Skydive 设置有对应的可访问下拉列表、已展开且精确可见时，传 `setting`、`value` 和 `confirmed=true` 尝试选择。选项示例为 `action_speed` 的 `fast` 或 `model_speed` 的 `fastest`。传入英文小写标识，也支持按预设的中文名称精确匹配。回执的 `selection_observed` 表示界面已选中，`saved_change_observed` 表示原先可读的配置发生了对应变化。原有保存值相同不能证明切换成功。两者均不能证明服务端实际使用的模型。原生可能隐藏选项或不开放推理配置。没有可验证的控件就停止，不改写偏好文件，不解锁隐藏档位。参阅[官方设置与用量说明](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)。
 
 ### 问答和 T3 唤醒
 
@@ -56,7 +56,12 @@ r = skydive_chain(steps=[
 
 原生已结束并且 `finished=true`、`can_continue_question=true` 时，先核实原窗口执行到哪一步。仅在同一前台窗口和同一连接内，可在五分钟内使用一次 `skydive_send(answer_to=job_id, window_title=title, target_pid=pid, instruction=remaining)`。它会新建关联任务，继承限制和原核验条件，调用方只写答复和未完成步骤。不自动重放原目标。
 
-在 T3 中，如需异步任务在回合结束后提醒模型，确认 `wake_t3_available=true` 再用 `skydive_send(wait_ms=0, wake_t3=true, ...)`。检查 `wake_armed`。宿主未将线程环境传入 MCP 时，在发起任务的 T3 终端用同版本桥接的 `--check-t3` 检查绑定，等任务编号已在收件箱出现后运行 `--arm-t3 JOB_ID`。两者成功退出码均为 0。不可从另一线程手动指定目的地。
+在 T3 中，如需异步任务在回合结束后提醒模型，先核对目标，再根据状态选择绑定方式。
+
+1. 若 `wake_t3_available=true`，可直接使用 `skydive_send(wait_ms=0, wake_t3=true, ...)`。
+2. 若 MCP 没有线程环境，但 `wake_ticket_supported=true`，在原 T3 回合的终端调用正在使用的同一路径下的 `SkydiveMCP.exe --prepare-t3`。仅在本次任务内将输出作为 `wake_ticket` 传给 `skydive_send(wait_ms=0, wake_t3=true, wake_ticket=..., ...)`。绑定限时 60 秒，限本人、同一桌面会话、同一程序路径和同一回合使用一次。不要记录绑定值或手动指定线程。绑定失败时不会派发。
+3. 检查回执的 `wake_armed`。已有任务在收件箱中且尚未启用提醒时，可在发起任务的终端用 `--arm-t3 JOB_ID`。只用原编号，不为提醒重新发送目标。
+4. 仅诊断时可运行 `--check-t3` 验证终端环境，或用 `--check-ticket-t3 TICKET` 消耗测试绑定。退出码 0 表示成功。两种检查均不会发送消息或操作桌面。
 
 观察进程最多等待 180 秒，在任务已提问、失败或完成后，检查原回合已空闲、没有待答请求或新回合，再向原线程发送一次只含编号和固定回读说明的消息。它可能启动一次模型调用。取消、用户接管、断开后宿主清理进程、CLI 不兼容、线程状态变化或超时都可能导致提醒跳过。该机制依赖本地 T3 CLI，状态检查和发送为分开的操作，无法保证必达。用户仍在操作或需授权时，不得以提醒作为继续执行的许可。
 
@@ -169,7 +174,11 @@ Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务�
 python qa\resident_test.py
 python qa\goal_test.py
 python qa\lifetime.py
+python qa\wake_test.py
+python qa\feature_checks.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+唤醒回归使用临时模拟 CLI，验证同回合、跨进程、断开连接和去重。默认的 `feature_checks.py` 只检查正式程序的工具入口、读取与拒绝分支。用户允许占用前台、屏幕共享和消耗用量后，可另行运行 `python qa\feature_checks.py --live`。它会先核实桌面状态，再启动两个临时窗口，通过 MCP 检查标注和控件，逐窗执行并独立核对输入和点击次数。不会修改速度或推理档位。
+
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.1`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

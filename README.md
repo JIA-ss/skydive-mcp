@@ -4,11 +4,13 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.13.0
+## v1.13.1
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.0/skydive-mcp-1.13.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.0) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.1/skydive-mcp-1.13.1-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.1) · [Windows 使用说明](RESIDENT.md)
 
-Windows 新增[多窗口任务、交互问答和标注](RESIDENT.md#多窗口任务和交接)。可一次安排 2 至 4 个已确认的窗口步骤，逐步核对多项控件文字，按需交接任务备注。原生任务还在等普通答复时，可按提问编号原地作答。另支持原生速度设置探测、打开的任务笔记和可选的 T3 完成提醒。macOS 沿用原流程。
+当 T3 没有把线程信息传入 MCP 时，Windows 桥接支持在发起任务的终端用 `--prepare-t3` 创建一次性绑定。跨窗口交接请求校验失败后，正确的任务仍可在有效期内继续。调整档位时，回执分别说明是否观察到界面选中和保存值变化。
+
+Windows 支持[多窗口任务、交互问答和标注](RESIDENT.md#多窗口任务和交接)。可一次安排 2 至 4 个已确认的窗口步骤，逐步核对多项控件文字，按需交接任务备注。原生任务还在等普通答复时，可按提问编号原地作答。另支持原生速度设置探测、打开的任务笔记和可选的 T3 完成提醒。macOS 沿用原流程。
 
 Windows 支持[原生会话预热和执行中补充](RESIDENT.md#原生会话预热和执行中补充)。信息齐全时直接发送完整目标。需要边做边补充时，首次派发使用 `session_mode=live`，在同一任务通过 `skydive_steer` 追加信息。需要短暂提前准备时可选 `session_mode=warmup`。它立即开始真实屏幕共享并消耗用量，最多等待约 10 秒，首次补充时才发送任务内容。默认不预热原生会话。
 

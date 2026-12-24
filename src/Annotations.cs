@@ -39,7 +39,7 @@ namespace SkydiveBridge {
     }
     bool Current(){
         try{
-            if(dismissed||Server.Closing||clock.Elapsed.TotalSeconds>=seconds||!target.Valid()||
+            if(dismissed||Server.Closing||clock.Elapsed.TotalSeconds>=seconds||!Native.ActiveDesktop()||!target.Valid()||
                Native.GetForegroundWindow()!=target.Handle||Native.Title(target.Handle)!=target.Title||
                anchor.Current.IsOffscreen||anchor.Current.IsPassword||anchor.Current.ProcessId!=target.Pid)return false;
             var r=anchor.Current.BoundingRectangle;
@@ -84,6 +84,7 @@ namespace SkydiveBridge {
            {"instruction",Json.Str(args,"label")},{"expected_text",Json.Str(args,"anchor")}});
         if(q.Action.Length>100)throw new ApplicationException("invalid_label");
         int ttl=Json.Number(args,"seconds",15,2,60);
+        if(!Native.ActiveDesktop())throw new ApplicationException("desktop_unavailable");
         var t=new Target(q){CheckUniqueTitle=true};
         if(!Native.ActiveDesktop()||Native.GetForegroundWindow()!=t.Handle||!t.ReadyToSend())throw new ApplicationException("target_not_ready");
         var anchor=Target.Find(t.Handle,q.Expected,true);

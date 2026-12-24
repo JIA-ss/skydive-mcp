@@ -140,6 +140,25 @@ namespace SkydiveBridge {
        var prefs=Preferences.Parse(new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml)));
        Check("only named preference values",prefs.Count==3&&Json.Str(prefs,"action_speed")=="fast"&&Json.Str(prefs,"reasoning")=="unknown"&&
              Json.Str(prefs,"model_speed")=="fastest"&&!Json.Make(prefs).Contains("private"));
+       Check("localized settings match exact supported labels only",
+          Preferences.Matches("model_speed","fastest","最快")&&Preferences.Matches("reasoning","high","High")&&
+          Preferences.Matches("action_speed","fast","快速")&&!Preferences.Matches("model_speed","fast","Fast")&&
+          !Preferences.Matches("action_speed","fast","Fastest")&&!Preferences.Matches("reasoning","high","High risk"));
+       Func<D> saved=()=>new D{{"action_speed","fast"},{"runtime_confirmed",false}};
+       var stale=Preferences.Observed("action_speed","fast",true,false,"fast",saved());
+       Check("old saved speed cannot verify selection",false.Equals(stale["ok"])&&false.Equals(stale["retry_safe"]));
+       var prefChange=Preferences.Observed("action_speed","fast",true,false,"balanced",saved());
+       Check("changed saved preference distinguished from runtime",true.Equals(prefChange["ok"])&&
+          false.Equals(prefChange["selection_observed"])&&false.Equals(prefChange["runtime_confirmed"]));
+       Check("no evidence from unavailable before state",false.Equals(Preferences.Observed("action_speed","fast",true,false,"",saved())["ok"]));
+       Check("current UI selection independent of plist",true.Equals(Preferences.Observed("action_speed","fast",false,true,"",new D())["ok"]));
+       int noteReads=0;
+       Check("native note requires current selection",false.Equals(Sessions.ReadSelection(()=>false,()=>{noteReads++;return "body";})["ok"])&&noteReads==0);
+       Check("native note marked as untrusted",Json.Str(Sessions.ReadSelection(()=>true,()=>"sample note"),"untrusted_text")=="sample note");
+       Check("changing file selection blocked",!Sessions.ReadSelection(()=>++noteReads<3,()=>"body").ContainsKey("untrusted_text"));
+       Check("changing body blocked",!Sessions.ReadSelection(()=>true,()=>(++noteReads).ToString()).ContainsKey("untrusted_text"));
+       Check("sensitive or large notes withheld",!Sessions.ReadSelection(()=>true,()=>"api_key sample").ContainsKey("untrusted_text")&&
+           !Sessions.ReadSelection(()=>true,()=>new string('a',4097)).ContainsKey("untrusted_text"));
        var controlGoal=Requested.Parse("skydive_send",new D{{"target_pid",2},{"window_title","Fixture"},{"instruction","inspect"},
            {"expected_control",new D{{"name","private control"},{"state","checked"}}}});
        Check("control conditions stay in parent",controlGoal.ControlState=="checked"&&!Json.Make(Assistant.Payload(controlGoal)).Contains("private control"));

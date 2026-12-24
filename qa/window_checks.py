@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(dir=root,prefix="windowtest-") as tmp:
             assert not response.get('submitted') and not response.get('uac_requested') and not response.get('verified') and not response.get('draft_possible'),response
             return response
         pre=status(2)
-        check("status without title remains available",pre['bridge_version']=='1.13.0' and 'target_pid' not in pre)
+        check("status without title remains available",pre['bridge_version']=='1.13.1' and 'target_pid' not in pre)
         check('missing target',refused(status(3,key)))
         check('sensitive window title',status(4,'password')['target_state']=='sensitive_or_high_risk_request')
         check('multiline title',status(5,'one\ntwo')['target_state']=='invalid_text')

@@ -18,5 +18,11 @@ class WindowsBridge(unittest.TestCase):
     def test_goal_events(self):
         self.check_script("goal_test.py")
 
+    def test_production_contract(self):
+        self.check_script("feature_checks.py")
+
+    def test_t3_wake(self):
+        self.check_script("wake_test.py")
+
     def test_helper_lifetime(self):
         self.check_script("lifetime.py")

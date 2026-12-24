@@ -244,10 +244,14 @@ namespace SkydiveBridge {
     internal static bool Parent(string nonce,string parent,out int pid){
        pid=0;return Regex.IsMatch(nonce,@"\A[a-f0-9]{32}\z")&&int.TryParse(parent,out pid)&&pid>0&&Same(pid);
     }
-    internal static NamedPipeClientStream Connect(string nonce,int pid){
+    internal static bool SameClient(NamedPipeServerStream pipe){
+        uint pid;
+        return GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(),out pid)&&Same((int)pid);
+    }
+    internal static NamedPipeClientStream Connect(string nonce,int pid,int timeout=3800){
        var pipe=new NamedPipeClientStream(".",Pipe(nonce),PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification);
        try{
-          pipe.Connect(3800);uint id;
+          pipe.Connect(timeout);uint id;
           if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(),out id)||id!=pid)throw new ApplicationException("wrong_parent");
           return pipe;
        }catch{pipe.Dispose();throw;}

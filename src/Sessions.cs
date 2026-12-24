@@ -47,9 +47,20 @@ namespace SkydiveBridge {
     }
     static bool Selected(AutomationElement menu,string text){
         object raw;
-        if(!menu.TryGetCurrentPattern(SelectionPattern.Pattern,out raw))return false;
+        if(menu.Current.IsOffscreen||menu.Current.IsPassword)return false;
+        if(!menu.TryGetCurrentPattern(SelectionPattern.Pattern,out raw))
+            return menu.TryGetCurrentPattern(ValuePattern.Pattern,out raw)&&((ValuePattern)raw).Current.Value==text;
         var selection=((SelectionPattern)raw).Current.GetSelection();
-        return selection.Length==1&&!selection[0].Current.IsPassword&&selection[0].Current.Name==text;
+        return selection.Length==1&&!selection[0].Current.IsPassword&&selection[0].Current.ProcessId==menu.Current.ProcessId&&
+            selection[0].Current.Name==text;
+    }
+    internal static D ReadSelection(Func<bool> same,Func<string> read){
+        if(!same())return LiveSession.Rejected("note_selection_changed");
+        string body=read();
+        if(String.IsNullOrWhiteSpace(body)||body.Length>4096||Regex.IsMatch(body,
+            @"(?i)password|credential|private.key|access.token|api.key|bearer\s|secret|验证码|密码|令牌|密钥")||
+           !same()||read()!=body||!same())return LiveSession.Rejected("note_unavailable");
+        return new D{{"ok",true},{"state","read"},{"source","native_visible_selection"},{"untrusted_text",body}};
     }
     // A selection in the official TaskNotes pane is independent of a job
     // receipt. Never infer ownership from a file name or inspect other files.
@@ -65,14 +76,10 @@ namespace SkydiveBridge {
             var root=AutomationElement.FromHandle(front);
             var dir=Element(root,pid,"Directory",ControlType.ComboBox);
             var file=Element(root,pid,"Path",ControlType.ComboBox);
-            if(!Selected(dir,directory)||!Selected(file,name))return LiveSession.Rejected("note_selection_changed");
-            var view=Element(root,pid,"FileScroll",ControlType.Pane);
-            var content=Element(view,pid,"Contents",ControlType.Text);
-            string body=content.Current.Name;
-            if(String.IsNullOrWhiteSpace(body)||body.Length>4096||Regex.IsMatch(body,@"(?i)password|credential|private.key|access.token|api.key|验证码|密码|令牌|密钥")||
-               !Selected(dir,directory)||!Selected(file,name)||content.Current.Name!=body||
-               front!=Native.GetForegroundWindow()||!Native.IsSkydive(pid))return LiveSession.Rejected("note_unavailable");
-            return new D{{"ok",true},{"state","read"},{"source","native_visible_selection"},{"untrusted_text",body}};
+            return ReadSelection(
+                ()=>Native.ActiveDesktop()&&front==Native.GetForegroundWindow()&&Native.IsSkydive(pid)&&
+                    Selected(dir,directory)&&Selected(file,name),
+                ()=>Element(Element(root,pid,"FileScroll",ControlType.Pane),pid,"Contents",ControlType.Text).Current.Name);
         }catch{return LiveSession.Rejected("native_note_unavailable");}
     }
     internal static D Notes(string id){
@@ -89,7 +96,7 @@ namespace SkydiveBridge {
     }
     internal static void Resolve(Job job,D args){
         bool answer=args.ContainsKey("answer_to"),context=args.ContainsKey("context_job_id");
-        var last=previous;previous=null;
+        var last=previous;
         if(!answer&&!context)return;
         string key=answer?"answer_to":"context_job_id";
         if((answer&&context)||last==null||Json.Str(args,key)!=last.Token||DateTime.UtcNow>=until||
@@ -118,21 +125,24 @@ namespace SkydiveBridge {
             }
             args["instruction"]="前一任务已提问并结束。先核对现状，仅按下列答复处理剩余步骤，禁止重复已完成操作，不确定即停。"+Json.Str(args,"instruction");
         }
+        // Validate the merged request before consuming the single-use handoff.
+        Requested.Parse("skydive_send",args).CanIncludeEntryHint();
         job.Relation=key;job.PreviousId=last.Token;
     }
     internal static D Verify(D args){
         var copy=new D(args);copy["instruction"]="check";
         var q=Requested.Parse("skydive_send",copy);
         if(String.IsNullOrEmpty(q.Expected)&&q.ExpectedTexts==null&&q.ControlState==null)throw new ApplicationException("expected_text_required");
+        if(!Native.ActiveDesktop())throw new ApplicationException("desktop_unavailable");
         var t=new Target(q){CheckUniqueTitle=true};
-        if(!Native.ActiveDesktop()||!t.ReadyToSend())throw new ApplicationException("target_not_ready");
+        if(!t.ReadyToSend())throw new ApplicationException("target_not_ready");
         if(q.ControlState!=null){
-            bool matched=t.Contains();
+            bool matched=t.Contains()&&t.ReadyToSend()&&Native.ActiveDesktop();
             return new D{{"ok",true},{"state",matched?"matched":"not_matched"},{"verified",matched}};
         }
         var tests=q.ExpectedTexts??new[]{q.Expected};
         var found=Enumerable.Range(0,tests.Length).Where(i=>t.VisibleMarker(tests[i])).Select(i=>i+1).ToArray();
-        bool success=found.Length==tests.Length&&t.ReadyToSend()&&t.Contains();
+        bool success=found.Length==tests.Length&&t.ReadyToSend()&&t.Contains()&&Native.ActiveDesktop()&&t.ReadyToSend();
         return new D{{"ok",true},{"state",success?"matched":"not_matched"},{"matched_indices",found},{"verified",success}};
     }
     internal static D Chain(Job parent,D args,string[] fields){
@@ -148,6 +158,7 @@ namespace SkydiveBridge {
             var q=Requested.Parse("skydive_send",plan);
             q.CanIncludeEntryHint();note=q.Note;
 #if !GOAL_FIXTURE
+            if(!Native.ActiveDesktop())throw new ApplicationException("desktop_unavailable");
             var t=new Target(q){CheckUniqueTitle=true};
             if(!t.ReadyToSend()||!Native.IsWindowEnabled(t.Handle)||t.Contains())throw new ApplicationException("invalid_step_precondition");
             targets.Add(t);
@@ -165,7 +176,7 @@ namespace SkydiveBridge {
                 r=GoalFixture.Call(child,"skydive_send",plans[i]);
 #else
                 child.Pinned=targets[i];
-                if(!child.Pinned.ReadyToSend())throw new ApplicationException("target_changed");
+                if(!Native.ActiveDesktop()||!child.Pinned.ReadyToSend())throw new ApplicationException("target_changed");
                 r=Runner.Call(child,"skydive_send",plans[i]);
 #endif
             }catch(ApplicationException ex){r=child.Reply(ex.Message);}

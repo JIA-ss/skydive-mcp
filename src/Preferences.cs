@@ -15,6 +15,31 @@ namespace SkydiveBridge {
     static readonly string[] nativeKeys={"skydive.cursorSpeed","skydive.modelSpeed","skydive.reasoning"};
     static readonly string[][] options={new[]{"deliberate","balanced","fast"},new[]{"default","fastest"},
         new[]{"none","minimal","low","medium","high","xhigh","default","auto"}};
+    static readonly string[][] localized={new[]{"慎重","均衡","快速"},new[]{"默认","最快"},
+        new[]{"无","最低","低","中","高","极高","默认","自动"}};
+    internal static bool Matches(string key,string value,string label){
+        int index=Array.IndexOf(keys,key);
+        if(index<0)return false;
+        int position=Array.IndexOf(options[index],value);
+        return position>=0&&(String.Equals(label,value,StringComparison.OrdinalIgnoreCase)||
+            localized[index][position]==label);
+    }
+    internal static D Observed(string key,string value,bool change,bool selected,string before,D after){
+        string saved=Json.Str(after,key);
+        bool changed=change&&saved==value&&before!=""&&before!="unknown"&&before!=value;
+        after["ok"]=selected||changed;
+        after["state"]=selected?"selection_observed":changed?"saved_change_observed":"setting_unconfirmed";
+        after["selection_observed"]=selected;after["saved_change_observed"]=changed;
+        after["retry_safe"]=false;after["selection_requested"]=change;
+        return after;
+    }
+    static bool Owns(AutomationElement menu,AutomationElement container,int pid){
+        if(container==null||container.Current.ProcessId!=pid)return false;
+        if(Automation.Compare(container,menu))return true;
+        if(container.Current.ControlType!=ControlType.List||container.Current.IsOffscreen)return false;
+        var parent=TreeWalker.ControlViewWalker.GetParent(container);
+        return parent!=null&&Automation.Compare(parent,menu);
+    }
     internal static D Parse(Stream stream){
         var result=new D();
         var settings=new XmlReaderSettings{DtdProcessing=DtdProcessing.Ignore,XmlResolver=null,MaxCharactersInDocument=1048576};
@@ -81,12 +106,15 @@ namespace SkydiveBridge {
         if(menus.Length!=1||!SkydiveSection(menus[0],pid))throw new ApplicationException("setting_not_visible");
         var choices=menus[0].FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.ListItem))
             .Cast<AutomationElement>().Where(x=>x.Current.ProcessId==pid&&!x.Current.IsOffscreen&&x.Current.IsEnabled&&
-            String.Equals(x.Current.Name,value,StringComparison.OrdinalIgnoreCase)).ToArray();
+            Matches(key,value,x.Current.Name)).ToArray();
         object raw;
         if(choices.Length!=1||!choices[0].TryGetCurrentPattern(SelectionItemPattern.Pattern,out raw))
             throw new ApplicationException("open_setting_options");
         var item=(SelectionItemPattern)raw;
-        if(!SkydiveSection(menus[0],pid)||Native.GetForegroundWindow()!=hwnd||!Native.NormalKeys()||!Automation.Compare(item.Current.SelectionContainer,menus[0]))
+        var before=Json.Str(Saved(),key);
+        if(!SkydiveSection(menus[0],pid)||!Native.NormalKeys()||!Native.ActiveDesktop()||
+           !Owns(menus[0],item.Current.SelectionContainer,pid)||!Matches(key,value,choices[0].Current.Name)||
+           choices[0].Current.IsOffscreen||!choices[0].Current.IsEnabled||Native.GetForegroundWindow()!=hwnd)
             throw new ApplicationException("setting_changed");
         bool change=!item.Current.IsSelected;
         if(change){
@@ -94,12 +122,11 @@ namespace SkydiveBridge {
             catch{return LiveSession.Rejected("setting_unconfirmed");}
         }
         bool selected=false;
-        try{selected=item.Current.IsSelected;}catch{}
-        D d=Saved();
-        bool verified=selected||Json.Str(d,key)==value;
-        d["ok"]=verified;d["state"]=verified?"selection_observed":"setting_unconfirmed";
-        d["retry_safe"]=false;d["selection_requested"]=change;
-        return d;
+        try{
+            selected=item.Current.IsSelected&&Matches(key,value,choices[0].Current.Name)&&
+                Native.GetForegroundWindow()==hwnd&&Native.ActiveDesktop();
+        }catch{}
+        return Observed(key,value,change,selected,before,Saved());
     }
  }
 }

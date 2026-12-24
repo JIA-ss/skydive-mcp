@@ -14,6 +14,7 @@ namespace SkydiveBridge {
        var reply=Runner.Status(busy);
        reply["bridge_version"]=Resident.Version;
        reply["wake_t3_available"]=new Wake().Available;
+       reply["wake_ticket_supported"]=true;
        reply["chain_limit"]=4;
        reply["context_supported"]=true;
        reply["annotation_supported"]=true;
