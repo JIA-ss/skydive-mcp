@@ -139,6 +139,9 @@ namespace SkydiveBridge {
           activateMs=job.Age.ElapsedMilliseconds-activateStart;
           if(job.Events!=null){
              q.FocusedEntry=checkEntry&&target.FocusedEntry();
+             if(q.Mode!=null)job.SteerTargetReady=()=>Native.GetForegroundWindow()==target.Handle&&
+                 Native.IsWindowEnabled(target.Handle)&&Native.NormalKeys()&&Native.ActiveDesktop()&&
+                 target.Valid()&&Native.Title(target.Handle)==target.Title&&Native.GetForegroundWindow()==target.Handle;
              job.Events.Arm(q,target.VisibleMarker);
              armed=job.Age.ElapsedMilliseconds;
           }

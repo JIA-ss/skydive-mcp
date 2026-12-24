@@ -115,6 +115,7 @@ namespace SkydiveBridge {
     }
     internal int PanelPid;
     internal bool SteeringOpen;
+    internal Func<bool> SteerTargetReady;
     internal Requested Goal;
     Change pending;
     internal Action<string> PanelMessage;

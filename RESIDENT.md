@@ -47,7 +47,7 @@ while r["next_action"] == "wait_for_event":
     r = skydive_result(job_id=job, after_progress=r["progress_seq"], wait_ms=30000)
 ```
 
-始终遵守原任务的 `next_action`。保留同一 MCP 连接及授权范围。仅在最新回执 `steer_ready=true` 时使用返回的 `steer_revision`，单条补充上限 400 个 UTF-16 代码单元，合并后仍须满足 1024 上限。每次只允许一条在途补充，每任务最多 8 条。不能用它更换窗口、扩大授权、抢回接管、回答已结束的提问或恢复断开的会话。失败或状态不明时只查原编号，切勿自动重发。
+始终遵守原任务的 `next_action`。原生会话确认后还要核对目标前台状态。`steer_blocked=target_not_ready` 表示当前不可补充，等待原任务事件，不要抢回焦点。保留同一 MCP 连接及授权范围。仅在最新回执 `steer_ready=true` 时使用返回的 `steer_revision`，单条补充上限 400 个 UTF-16 代码单元，合并后仍须满足 1024 上限。每次只允许一条在途补充，每任务最多 8 条。不能用它更换窗口、扩大授权、抢回接管、回答已结束的提问或恢复断开的会话。失败或状态不明时只查原编号，切勿自动重发。
 
 `steer_state` 依次可出现 `ready`、`accepted`（桥接接收）、`submitted`（面板提交）、`linked`（精确匹配原任务的输入记录）、`merged`（原生合并了补充）。快照可能跳过中间阶段。`unconfirmed` 表示无法确认，检查 `steer_error` 和任务回执。合并也不能证明模型遵循了指令。仍须核验目标，用紧急停止处理需要立刻中断的情况。补充通过原生文字面板提交，可能短暂切换焦点和排队。只读进度回传不操作面板。
 

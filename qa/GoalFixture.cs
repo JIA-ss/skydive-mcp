@@ -19,6 +19,7 @@ namespace SkydiveBridge {
         var q=Requested.Parse(tool,args);
         var ep=new GoalFixture(job,q);
         job.PanelPid=1;
+        job.SteerTargetReady=()=>!File.Exists("background.flag");
         job.Events.Arm(q,text=>File.Exists("visible.txt")&&File.ReadAllText("visible.txt")==text);
         return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
     }

@@ -10,6 +10,9 @@ def build(root):
     def write(name,s):(tmp/name).write_text(s,'utf-8-sig')
     for name in ['Server.cs','QuickRun.cs','TaskHelper.cs','TurnScope.cs','Workflow.cs','Panel.cs','Integrity.cs','Native.cs','Demo.cs','SkydiveUI.cs']:
         txt=read(name)
+        if name=='Server.cs':
+            # Keep offline process checks independent of any real desktop job.
+            txt=txt.replace('SkydiveWindowsMCP-Desktop-1', 'SkydiveFixture-'+uuid.uuid4().hex)
         if name=='TurnScope.cs':txt=txt.replace('IdleSeconds=600','IdleSeconds=4')
         if name=='TaskHelper.cs':
             txt=txt.replace('SessionIdleSeconds=300','SessionIdleSeconds=2')

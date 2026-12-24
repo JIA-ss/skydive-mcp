@@ -22,7 +22,7 @@ namespace SkydiveBridge {
     // Store only local classifications, counters and relative times. Never copy
     // the entire response, the native task title or the text of a question.
     static readonly string[] fields={"progress_seq","progress_ms","progress_state","native_commands","native_results",
-        "steer_revision","steer_ready","steer_state","native_reasoning_events","last_native_event","activity_hint","quiet","seen_markers","native_notice","last_panel_notice"};
+        "steer_revision","steer_ready","steer_state","steer_blocked","native_reasoning_events","last_native_event","activity_hint","quiet","seen_markers","native_notice","last_panel_notice"};
     internal void Remember(){
         if(Timeline==null)Timeline=new List<D>();
         var point=new D();

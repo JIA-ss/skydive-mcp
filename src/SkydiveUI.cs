@@ -263,9 +263,9 @@ namespace SkydiveBridge {
        if(isTest||handedBack||!job.Submitted||job.Cancelled||job.NativeState!="pending"||!current())return "session_changed";
        var v=PanelView.Get(pid);
        var s=ViewState.Capture(v);
-       if(!s.Busy||s.Stop==null||s.Error||s.Voice||LiveSession.Blocked(s.Notice)||!String.IsNullOrEmpty(s.Value)||
-          Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
-          !Native.NormalKeys()||!Native.ActiveDesktop())return "not_available";
+       if(!s.Busy||s.Stop==null||s.Error||s.Voice||LiveSession.Blocked(s.Notice)||!String.IsNullOrEmpty(s.Value))return "not_available";
+       if(Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
+          !Native.NormalKeys()||!Native.ActiveDesktop())return "target_not_ready";
        var stamp=Native.InputStamp();
        if(!stamp.HasValue||!Native.Compatible(pid)||Native.ProcessId()!=pid)return "input_changed";
        if(s.Editor==null){

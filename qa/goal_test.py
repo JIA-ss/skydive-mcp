@@ -328,6 +328,14 @@ def exercise(p, db, tmp):
         return c.tool(202)
 
     first_live = start(8, 8, "warmup")
+    flag = tmp / "background.flag"
+    flag.touch()
+    assert steer(first_live)["state"] == "session_not_ready"
+    blocked = watch(first_live, lambda x: x.get("steer_blocked") == "target_not_ready")
+    assert not blocked["steer_ready"] and blocked["steer_revision"] == 0
+    flag.unlink()
+    watch(first_live, lambda x: x.get("steer_ready"))
+    print("PASS foreground loss disables steering before acceptance without consuming a revision")
     for opts, error in [({"job_id": "0"*32}, "no_live_session"), ({"target_pid": 2}, "target_changed"),
                         ({"window_title": "different"}, "target_changed"), ({"revision": 1}, "stale_revision"),
                         ({"instruction": "password"}, "sensitive_or_high_risk_request"),

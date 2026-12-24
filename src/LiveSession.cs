@@ -51,7 +51,12 @@ namespace SkydiveBridge {
         return !invalid&&!Stopped(Data)&&!job.Cancelled&&!Server.Closing&&job.NativeState=="pending"&&
             !Blocked(job.PanelHint);
     }
+    bool TargetReady(){
+        try{return job.SteerTargetReady!=null&&job.SteerTargetReady();}
+        catch{return false;}
+    }
     internal void Observe(TaskStore db,TaskRow row){
+        Data.Remove("steer_blocked");
         Data["steer_ready"]=false;
         if(invalid||row==null)return;
         try{
@@ -80,8 +85,11 @@ namespace SkydiveBridge {
                 }
             }else if(latest!=high){Invalidate();return;}
             if(row.state!="active"||row.hidden||session!=epoch)return;
-            if((state=="ready"||state=="merged")&&revision<MaxChanges&&db.IdleQueue()&&!Stopped(Data)&&!Blocked(job.PanelHint)&&!job.Cancelled&&!Expired())
-                Data["steer_ready"]=true;
+            if((state=="ready"||state=="merged")&&revision<MaxChanges&&db.IdleQueue()&&
+                !Stopped(Data)&&!Blocked(job.PanelHint)&&!job.Cancelled&&!Expired()){
+                if(TargetReady())Data["steer_ready"]=true;
+                else Data["steer_blocked"]="target_not_ready";
+            }
         }catch{Data["steer_ready"]=false;}
         finally{Data["steer_state"]=state;}
     }
@@ -109,7 +117,7 @@ namespace SkydiveBridge {
         string prompt=goal.Continuation(text,revision+1);
         string digest=Ticket.Hash(text.Trim());
         if(used.Contains(digest))return Rejected("duplicate_instruction");
-        if(!true.Equals(Json.Get(Data,"steer_ready"))||revision>=MaxChanges||!CheckNow()||Expired())return Rejected("session_not_ready");
+        if(!true.Equals(Json.Get(Data,"steer_ready"))||revision>=MaxChanges||!CheckNow()||Expired()||!TargetReady())return Rejected("session_not_ready");
         revision++;used.Add(digest);
         addition=new Ticket{Profile=record.Ticket.Profile,Before=high,Tag=goal.Tag,RequestHash=Ticket.Hash(prompt)};
         approved=false;sentAt=Stopwatch.GetTimestamp();
@@ -130,6 +138,7 @@ namespace SkydiveBridge {
         Data["steer_state"]=state;
     }
     internal void Close(){
+        Data.Remove("steer_blocked");
         Data["steer_ready"]=false;
         if(state=="starting"||state=="ready")Data["steer_state"]=state="closed";
         else if(state!="merged")Invalidate();
@@ -151,6 +160,7 @@ namespace SkydiveBridge {
             case "unconfirmed":message="补充或会话归属未确认，切勿重发";break;
             default:message="等待原生会话确认";break;
         }
+        if(d.ContainsKey("steer_blocked"))message+="，目标窗口未就绪，暂不可补充";
         return "，"+message+"（"+d["steer_revision"]+"）"+(true.Equals(Json.Get(d,"steer_ready"))?"，可补充":"");
     }
  }
@@ -177,7 +187,7 @@ namespace SkydiveBridge {
     }
     internal static string Error(string status){
         switch(status){
-            case "session_changed":case "not_available":case "input_changed":case "not_expandable":
+            case "session_changed":case "target_not_ready":case "not_available":case "input_changed":case "not_expandable":
             case "interrupted":case "change_during_open":case "no_editor":case "not_busy":
             case "no_value_pattern":case "draft_changed":case "commit_changed":case "draft_possible":
                 return status;
