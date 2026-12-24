@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -192,12 +192,12 @@ namespace SkydiveBridge {
        int stable=0;
        var timer=Stopwatch.StartNew();
        while(timer.ElapsedMilliseconds<3900){
-          Thread.Sleep(125);
+          Thread.Sleep(background?65:125);
           v=PanelView.Get();st=ViewState.Capture(v);
           if(v.pid!=pid||job.Cancelled)return "session_changed";
           if(CanEdit(v,st)&&!st.Busy&&!st.Voice&&st.Value==text){
              stable++;
-             if(stable>=3&&timer.ElapsedMilliseconds>=780)break;
+             if(stable>=3&&timer.ElapsedMilliseconds>=(background?180:780))break;
           }else stable=0;
        }
        Debug["length"]=st.Value==null?-1:st.Value.Length;
@@ -239,6 +239,7 @@ namespace SkydiveBridge {
        if(st.Busy)Debug["active_seen"]=true;
        if(!st.Busy&&Debug.ContainsKey("active_seen"))Debug["end_controls"]=st.Controls.ToArray();
        if(st.Busy)return "working";
+       if(st.Error&&!isTest)return "connection_error";
        if(st.Idle)return "idle";
        if(!st.Visible&&st.Controls.Count==0)return "hidden";
        return "uncertain";
@@ -247,15 +248,17 @@ namespace SkydiveBridge {
         var v=PanelView.Get();
         if(v.pid!=pid)return false;
         var s=ViewState.Capture(v);object ip;
-        if(!s.Busy||s.Voice||s.Stop==null||!String.IsNullOrEmpty(s.Value))return false;
+        if(!s.Busy||s.Voice||s.Stop==null||!String.IsNullOrEmpty(s.Value)||
+           job.NativeState!=null&&job.NativeState!="pending")return false;
         if(s.Stop.TryGetCurrentPattern(InvokePattern.Pattern,out ip)){((InvokePattern)ip).Invoke();return true;}
         return false;
     }
     internal void Finish(){
-        if(handedBack||draft==null||!job.Submitted||job.Cancelled)return;
+        if(handedBack||draft==null||!job.Submitted||job.Cancelled||
+           job.NativeState=="takeover"||job.NativeState=="question"||job.NativeState=="failed")return;
         try{
            var v=PanelView.Get();if(v.pid!=pid)return;
-           var s=ViewState.Capture(v);if(s.Voice||s.Busy)return;
+           var s=ViewState.Capture(v);if(s.Voice||s.Busy||s.Error)return;
            // Never expand a collapsed panel or synthesize Escape at the end.
            // Either can return Windows focus to the chat application.
            if(s.Editor==null){cleanup="left_collapsed";return;}

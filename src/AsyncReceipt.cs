@@ -7,8 +7,8 @@ using System.Web.Script.Serialization;
 using D=System.Collections.Generic.Dictionary<string,object>;
 
 namespace SkydiveBridge {
-    // The caller gets a random handle, never a path or a database row selector.
-    // Only the unprivileged server reads the store and writes protected receipts.
+    // Compatibility with DPAPI receipts written by the 1.5 Windows bridge.
+    // New requests use Delivery. The legacy writer is used by migration tests.
     internal sealed class AsyncReceipt {
         public string Id {get;set;}
         public int Owner {get;set;}
@@ -28,10 +28,6 @@ namespace SkydiveBridge {
                 throw new ApplicationException("invalid_job_id");
             return Path.Combine(Root,id+".bin");
         }
-        internal static bool StoreReady(){
-            try{using(var db=new TaskStore(TaskStore.Locate())){db.HighWater();return true;}}
-            catch{return false;}
-        }
         internal static AsyncReceipt Create(string id){
             Directory.CreateDirectory(Root);
             if((File.GetAttributes(Root)&FileAttributes.ReparsePoint)!=0)
@@ -41,15 +37,6 @@ namespace SkydiveBridge {
                 item.Save(true);
                 return item;
             }
-        }
-        internal void Bind(Requested request){
-            request.ReplyTag=Guid.NewGuid().ToString("N").Substring(0,16).ToUpperInvariant();
-            using(var db=new TaskStore(TaskStore.Locate())){
-                Match=new Ticket{Id=Id,Profile=db.Profile,Before=db.HighWater(),
-                    Tag=request.ReplyTag,RequestHash=Ticket.Hash(request.Prompt())};
-            }
-            // Fail before dispatch if we cannot retain proof of which request we sent.
-            Save(false);
         }
         void Save(bool create){
             string path=FileName(Id);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -12,7 +12,8 @@ namespace SkydiveBridge {
     internal static D Inspect(bool busy,TurnScope scope,string title,out Target target){
        target=null;
        var reply=Runner.Status(busy);
-       reply["bridge_version"]="1.5.0";
+       reply["bridge_version"]=Resident.Version;
+       Resident.Describe(reply);
        if(title!=null)target=FindTarget(reply,title);
        reply["task_uac_enabled"]=Server.TaskUac;reply["no_uac"]=Server.NoUac;
        reply["turn_identified"]=scope!=null;
@@ -54,6 +55,7 @@ namespace SkydiveBridge {
           if(target.Handle!=matches[0]||!target.Valid())throw new ApplicationException("target_changed");
           status["target_state"]="matched";
           status["target_pid"]=target.Pid;
+          status["target_foreground"]=Native.GetForegroundWindow()==target.Handle;
           return target;
        }catch(ApplicationException e){
           status["target_state"]=e.Message;

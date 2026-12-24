@@ -1,0 +1,285 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+namespace SkydiveBridge {
+ // Persist only the correlation key, request digest and structured outcome.
+ // The outgoing instruction and the window title never enter the inbox.
+ internal sealed class Record {
+    public Ticket Ticket {get;set;}
+    public D Result {get;set;}
+    public DateTime Created {get;set;}
+ }
+ internal static class Inbox {
+#if SKYDIVE_FIXTURE
+    internal static readonly string Root=Path.Combine(Environment.CurrentDirectory,"jobs");
+#else
+    internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkydiveWindowsMCP","jobs-v1");
+#endif
+    static string FileName(string id){
+        Guid g;
+        if(!Guid.TryParseExact(id,"N",out g)||id!=g.ToString("N"))throw new ApplicationException("invalid_job_id");
+        return Path.Combine(Root,id+".bin");
+    }
+    static void Check(string path){
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException();
+    }
+    internal static void Write(string id,Record data){
+        string file=FileName(id);
+        Directory.CreateDirectory(Root);Check(Root);
+        var raw=Encoding.UTF8.GetBytes(Json.Make(data));
+        byte[] bytes=ProtectedData.Protect(raw,Encoding.ASCII.GetBytes(id),DataProtectionScope.CurrentUser);
+        string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))stream.Write(bytes,0,bytes.Length);
+            if(File.Exists(file)){Check(file);File.Replace(tmp,file,null);}
+            else File.Move(tmp,file);
+        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    internal static bool Exists(string id){return File.Exists(FileName(id));}
+    internal static Record Read(string id){
+        string path=FileName(id);
+        Check(Root);Check(path);
+        byte[] bytes;
+        using(var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
+            if(file.Length>131072)throw new IOException();
+            bytes=new BinaryReader(file).ReadBytes((int)file.Length);
+        }
+        var raw=ProtectedData.Unprotect(bytes,Encoding.ASCII.GetBytes(id),DataProtectionScope.CurrentUser);
+        var data=new JavaScriptSerializer().Deserialize<Record>(Encoding.UTF8.GetString(raw));
+        if(data==null||Json.Str(data.Result,"job_id")!=id)throw new IOException();
+        return data;
+    }
+    internal static D List(int limit){
+        var items=new List<object>();
+        if(Directory.Exists(Root)){
+            Check(Root);
+            foreach(var file in new DirectoryInfo(Root).EnumerateFiles("*.bin").OrderByDescending(x=>x.LastWriteTimeUtc).Take(limit)){
+                try{
+                    var id=Path.GetFileNameWithoutExtension(file.Name);
+                    var data=Read(id);
+                    if(data.Created.ToUniversalTime()<DateTime.UtcNow.AddDays(-7))continue;
+                    D d=data.Result;
+                    items.Add(new{job_id=id,created_utc=data.Created.ToUniversalTime().ToString("o"),state=Json.Str(d,"state"),
+                        reply_state=Json.Str(d,"reply_state"),finished=Json.Get(d,"finished"),verified=Json.Get(d,"verified")});
+                }catch{ }
+            }
+        }
+        return new D{{"ok",true},{"jobs",items}};
+    }
+    internal static void Prune(){
+        if(!Directory.Exists(Root))return;
+        Check(Root);
+        foreach(var file in new DirectoryInfo(Root).EnumerateFiles("*.bin")){
+            if(file.LastWriteTimeUtc>=DateTime.UtcNow.AddDays(-7))continue;
+            try{
+                string id=Path.GetFileNameWithoutExtension(file.Name);
+                if(Read(id).Created.ToUniversalTime()<DateTime.UtcNow.AddDays(-7))File.Delete(FileName(id));
+            }catch{}
+        }
+    }
+ }
+ internal sealed class Delivery {
+    readonly object gate=new object();
+    readonly Job job;
+    readonly Record record;
+    string notified;
+    bool durable;
+    internal Delivery(Job j){
+        job=j;
+        record=new Record{Created=DateTime.UtcNow,Result=new D{
+            {"job_id",j.Token},{"state","running"},{"reply_state","unconfirmed"},{"retry_safe",false},
+            {"verified",false},{"ok",true},{"finished",false}}};
+    }
+    internal static bool StoreAvailable(){
+        try{using(var db=new TaskStore(TaskStore.Locate())){db.HighWater();return true;}}catch{return false;}
+    }
+    internal void Arm(Requested q){
+        try{
+            using(var db=new TaskStore(TaskStore.Locate())){
+                q.Tag=Guid.NewGuid().ToString("N").Substring(0,16).ToUpperInvariant();
+                if(q.Prompt().Length>1024)throw new ApplicationException("instruction_too_long");
+                lock(gate){
+                    record.Ticket=new Ticket{Profile=db.Profile,Before=db.HighWater(),Tag=q.Tag,RequestHash=Ticket.Hash(q.Prompt())};
+                    Inbox.Write(job.Token,record);durable=true;
+                }
+            }
+        }catch(ApplicationException){throw;}catch{throw new ApplicationException("result_store_unavailable");}
+        ThreadPool.QueueUserWorkItem(delegate{Watch();});
+    }
+    internal static void Refresh(Record data){
+        if(data.Ticket==null)return;
+        var t=data.Ticket; D d=data.Result;
+        string prior=Json.Str(d,"reply_state");
+        if(prior=="question"&&d.ContainsKey("reply_text")||prior=="result"||prior=="failed"||prior=="takeover"||prior=="not_submitted")return;
+        try{
+            using(var db=new TaskStore(TaskStore.Locate())){
+                var row=t.Match(db.Read(t)); string reply;
+                string state=t.Decode(row,out reply);
+                d.Remove("store_error");
+                d["request_matched"]=row!=null;d["reply_state"]=state;
+                if(reply!=null)d["reply_text"]=reply;
+                if(row!=null)d["retry_safe"]=false;
+            }
+        }catch{d["store_error"]=true;d["retry_safe"]=false;}
+    }
+    static bool Terminal(D d){
+        string state=Json.Str(d,"reply_state");
+        return state=="result"||Interrupt(state);
+    }
+    static bool Interrupt(string state){
+        return state=="question"||state=="failed"||state=="takeover";
+    }
+    void Persist(){
+        try{Inbox.Write(job.Token,record);durable=true;}catch{durable=false;}
+    }
+    void Watch(){
+        bool waiting=false;
+        try{
+            for(;;){
+                lock(gate){
+                    var d=record.Result;
+                    if(true.Equals(d["finished"]))return;
+                    string last=Json.Str(d,"reply_state");
+                    Refresh(record);
+                    string phase=Json.Str(d,"reply_state");
+                    if(true.Equals(Json.Get(d,"request_matched")))job.NativeState=phase;
+                    if(last!=phase){
+                        if(true.Equals(d["request_matched"])&&!d.ContainsKey("matched_ms"))d["matched_ms"]=job.Age.ElapsedMilliseconds;
+                        if(Terminal(d))d["reply_ms"]=job.Age.ElapsedMilliseconds;
+                        Persist();Monitor.PulseAll(gate);
+                    }
+                    if(Terminal(d)){
+                        string kind=Json.Str(d,"reply_state");
+                        if(kind!="result"){notified=kind;Resident.Alert(job.Token,kind);}
+                        return;
+                    }
+                    if(!waiting&&phase=="unconfirmed"&&job.Age.ElapsedMilliseconds>=20000){
+                        waiting=true;Resident.Alert(job.Token,"waiting");
+                    }
+                    Monitor.Wait(gate,250);
+                }
+            }
+        }catch{ /* A final read is also performed when the foreground worker ends. */ }
+    }
+    internal static string Kind(D d){
+        string reply=Json.Str(d,"reply_state"),state=Json.Str(d,"state");
+        if(state=="manual_takeover"||reply=="takeover")return "takeover";
+        if(state=="cancelled")return "attention";
+        if(Interrupt(reply))return reply;
+        if(state=="timed_out"||state=="target_lost"||state=="session_changed"||state=="connection_error"||
+           state=="helper_state_unknown"||state=="postcondition_lost")return "attention";
+        if(true.Equals(Json.Get(d,"verified")))return "verified";
+        if(reply=="not_submitted")return "not_sent";
+        if(reply=="result")return "result";
+        return "attention";
+    }
+    // Keep the next step explicit for live, archived and late replies alike.
+    static void Describe(D d){
+        bool finished=true.Equals(Json.Get(d,"finished"));
+        string kind=Kind(d);
+        if(!finished&&!Interrupt(kind)&&Json.Str(d,"state")!="worker_unconfirmed"){
+            d["next_action"]="wait_for_event";return;
+        }
+        if(Interrupt(kind)||Json.Str(d,"state")=="worker_unconfirmed"){
+            d["ok"]=false;d["verified"]=false;d["retry_safe"]=false;
+        }
+        d["event"]=kind;
+        d["next_action"]=kind=="question"?"ask_user":kind=="takeover"?"stop":kind=="verified"?"done":
+            kind=="result"||kind=="attention"&&Json.Str(d,"state")=="review_required"?"verify":"inspect";
+    }
+    internal void Finish(D result){
+        lock(gate){
+            D d=record.Result;
+            foreach(var p in result)if(p.Key!="diagnostic")d[p.Key]=p.Value;
+            d["finished"]=true;d["wall_ms"]=job.Age.ElapsedMilliseconds;
+            if(false.Equals(Json.Get(d,"submitted"))&&false.Equals(Json.Get(d,"draft_possible"))&&!true.Equals(Json.Get(d,"request_matched")))
+                d["reply_state"]="not_submitted";
+            else Refresh(record);
+            if(true.Equals(Json.Get(d,"request_matched")))d["retry_safe"]=false;
+            if(Terminal(d)&&!d.ContainsKey("reply_ms"))d["reply_ms"]=job.Age.ElapsedMilliseconds;
+            string kind=Kind(d);
+            Describe(d);
+            Persist();Monitor.PulseAll(gate);
+            if(notified!=kind){notified=kind;Resident.Alert(job.Token,kind);}
+        }
+        if(record.Ticket!=null && true.Equals(Json.Get(result,"submitted"))&&!Terminal(record.Result))
+            ThreadPool.QueueUserWorkItem(delegate{CheckLateReply();});
+        ThreadPool.QueueUserWorkItem(delegate{try{Inbox.Prune();}catch{}});
+    }
+    // The title can arrive after the overlay is already idle. Never touch the UI
+    // during this grace period, and never let a title upgrade UI verification.
+    void CheckLateReply(){
+        try{
+            for(int n=0;n<60&&!Server.Closing;n++){
+                Thread.Sleep(500);
+                lock(gate){
+                    D d=record.Result;
+                    Refresh(record);
+                    if(!Terminal(d))continue;
+                    d["reply_ms"]=job.Age.ElapsedMilliseconds;
+                    string kind=Kind(d);Describe(d);Persist();
+                    if(notified!=kind)Resident.Alert(job.Token,kind);
+                    return;
+                }
+            }
+        }catch{}
+    }
+    internal D Wait(int ms,Action<string> progress=null){
+        var clock=Stopwatch.StartNew();
+        lock(gate){
+            D d=record.Result;
+            string previous=null;
+            while(!true.Equals(d["finished"])&&!Interrupt(Json.Str(d,"reply_state"))&&!Server.Closing){
+                long left=ms==Timeout.Infinite?Timeout.Infinite:ms-clock.ElapsedMilliseconds;
+                if(ms!=Timeout.Infinite&&left<=0)break;
+                string phase=Json.Str(d,"reply_state");
+                if(progress!=null&&phase!=previous){
+                    previous=phase;
+                    progress(phase=="pending"?"Skydive 已收到任务":phase=="result"?"已收到回执，正在核验窗口":"正在确认派发状态");
+                }
+                Monitor.Wait(gate,(int)left);
+            }
+            var copy=new D(d);
+            if(ms==0&&!true.Equals(d["finished"])&&!Interrupt(Json.Str(d,"reply_state")))copy["state"]="accepted";
+            copy["durable"]=durable;
+            if(!true.Equals(d["finished"])){
+                copy["elapsed_ms"]=job.Age.ElapsedMilliseconds;
+            }
+            Describe(copy);
+            return copy;
+        }
+    }
+    internal static D Recover(string id,int ms){
+        var clock=Stopwatch.StartNew();
+        do{
+            Record data;
+            try{
+                if(!Inbox.Exists(id))return AsyncReceipt.Result(id);
+                data=Inbox.Read(id);
+            }
+            catch(ApplicationException){throw;}
+            catch{return new D{{"ok",false},{"state","job_unavailable"},{"retry_safe",false}};}
+            var d=data.Result;
+            if(Json.Str(d,"reply_state")!="not_submitted")Refresh(data);
+            string phase=Json.Str(d,"reply_state");
+            bool watching=data.Ticket!=null && (phase=="pending" || phase=="unconfirmed") &&
+                (!true.Equals(Json.Get(d,"finished"))||Json.Str(d,"state")=="idle_unverified");
+            if(!watching||clock.ElapsedMilliseconds>=ms){
+                if(!true.Equals(d["finished"])){d["state"]="worker_unconfirmed";d["retry_safe"]=false;}
+                Describe(d);
+                return d;
+            }
+            Thread.Sleep(200);
+        }while(!Server.Closing);
+        return new D{{"ok",false},{"state","closing"},{"retry_safe",false}};
+    }
+ }
+}

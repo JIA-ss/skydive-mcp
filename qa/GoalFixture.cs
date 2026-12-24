@@ -1,0 +1,42 @@
+// The real stdio server and task watcher with an in-memory desktop endpoint.
+// This type is never compiled into the installed binary.
+#if GOAL_FIXTURE && SKYDIVE_FIXTURE
+using System;
+using System.IO;
+using System.Text;
+using D=System.Collections.Generic.Dictionary<string,object>;
+
+namespace SkydiveBridge {
+ internal sealed class GoalFixture:IEndpoint {
+    readonly Job job;
+    readonly Requested goal;
+    string prompt;
+    int ticks;
+    bool stopped;
+    GoalFixture(Job j,Requested q){job=j;goal=q;}
+    internal static D Call(Job job,string tool,D args){
+        if(tool!="skydive_run"&&tool!="skydive_send")return job.Reply("unsupported_fixture");
+        var q=Requested.Parse(tool,args);
+        var ep=new GoalFixture(job,q);
+        job.Events.Arm(q);
+        return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
+    }
+    public string Prepare(){return null;}
+    public string Stage(string text){prompt=text;return null;}
+    public void Submit(){
+        var message=new{prompt=prompt,tag=goal.Tag,id=job.Token};
+        File.AppendAllText("submissions.jsonl",Json.Make(message)+"\n",new UTF8Encoding(false));
+    }
+    public string Activity(){
+        if(stopped)return "idle";
+        if(goal.Action=="cancellable")return "working";
+        if(goal.Action=="short")return "idle";
+        ticks++;
+        // Pause for several seconds, then resume. An early marker alone is insufficient.
+        return ticks==1||ticks==22?"working":"idle";
+    }
+    public bool TryStop(){stopped=true;return true;}
+    public bool ClearOwnDraft(){return true;}
+ }
+}
+#endif

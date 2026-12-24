@@ -1,4 +1,4 @@
-﻿param([switch]$Tests)
+param([switch]$Tests)
 $ErrorActionPreference='Stop'
 $fx=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
 $csc=Join-Path $fx 'csc.exe'
@@ -8,8 +8,6 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
   if(!(Test-Path -LiteralPath .\dist)){New-Item -ItemType Directory -Path .\dist | Out-Null}
   $sources=@(Get-ChildItem -LiteralPath .\src -File -Filter '*.cs' | Select-Object -ExpandProperty FullName)
-  # Compile the upstream read-only store and reply matcher, not its CLI or input adapter.
-  $sources+=@('vendor\skydive-cli\windows\TaskStore.cs','vendor\skydive-cli\windows\Ticket.cs')
   & $csc @opts /out:dist\SkydiveMCP.exe @sources
   if($LASTEXITCODE -ne 0){throw 'MCP build failed'}
   if($Tests){
@@ -17,5 +15,9 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
     & $csc @opts /out:dist\Tests.exe /main:SkydiveBridge.Tests @sources qa\Tests.cs
     if($LASTEXITCODE -ne 0){throw 'Test build failed'}
+    & $csc @opts /define:SKYDIVE_FIXTURE /out:dist\ResidentFixture.exe /main:SkydiveBridge.ResidentFixture @sources qa\ResidentFixture.cs
+    if($LASTEXITCODE -ne 0){throw 'Resident fixture build failed'}
+    & $csc @opts /define:SKYDIVE_FIXTURE,GOAL_FIXTURE /out:dist\GoalFixture.exe /main:SkydiveBridge.Server @sources qa\GoalFixture.cs
+    if($LASTEXITCODE -ne 0){throw 'Goal fixture build failed'}
   }
 } finally { Pop-Location }

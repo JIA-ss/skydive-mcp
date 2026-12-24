@@ -25,3 +25,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Skydive CLI (MIT, copyright 2026 Wangnov)
+https://github.com/Wangnov/skydive-cli
+Revision a865256d41d60e0cf5e6f0b6cc1122225c512894
+src/TaskStore.cs and the request matching in src/Ticket.cs are adapted from
+windows/TaskStore.cs and windows/Ticket.cs. See LICENSE.skydive-cli.

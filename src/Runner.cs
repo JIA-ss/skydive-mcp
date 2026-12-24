@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -60,6 +60,10 @@ namespace SkydiveBridge {
  }
  internal static class Runner {
     internal static bool ShouldLaunch(bool overlay,bool host){return !overlay&&!host;}
+    static void WaitForChange(IntPtr original,Job job,int limit){
+       var sw=Stopwatch.StartNew();
+       while(!job.Cancelled&&Native.GetForegroundWindow()==original&&sw.ElapsedMilliseconds<limit)Thread.Sleep(15);
+    }
     // One initial activation, never a loop that takes the foreground back
     // while the user or another program is operating.
     static bool ActivateTarget(Target target,Job job){
@@ -67,13 +71,13 @@ namespace SkydiveBridge {
        if(before==target.Handle)return true;
        if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
        Native.SetForegroundWindow(target.Handle);
-       Thread.Sleep(180);
+       WaitForChange(before,job,180);
        if(Native.GetForegroundWindow()==before&&!job.Cancelled&&Native.NormalKeys()&&target.ReadyToSend()
-          &&Native.IsWindowEnabled(target.Handle)&&Native.Windows().Count(h=>Native.Pid(h)==target.Pid&&Native.IsWindowVisible(h))==1){
+          &&Native.IsWindowEnabled(target.Handle)&&Target.TitleMatches(target.Title).SequenceEqual(new[]{target.Handle})){
           // UI Automation targets the exact top-level window, never a field,
           // and only if the first request left the original foreground intact.
           try{System.Windows.Automation.AutomationElement.FromHandle(target.Handle).SetFocus();}catch{}
-          Thread.Sleep(200);
+          WaitForChange(before,job,200);
        }
        return Native.GetForegroundWindow()==target.Handle&&target.ReadyToSend();
     }
@@ -91,7 +95,7 @@ namespace SkydiveBridge {
           }catch{}
        }
        string state=!install?"not_installed":!available?"desktop_unavailable":busy?"bridge_busy":id==0?"not_started":!safe?(Server.PanelUac?"uac_on_demand":"integrity_mismatch"):working||voice?"busy_or_voice":draft?"existing_draft":!vis?"closed":!editable?"editor_unconfirmed":!empty?"not_idle":"ready";
-       return new D{{"ok",true},{"state",state},{"ready",state=="ready"},{"uac_on_demand",Server.PanelUac},{"can_request",new[]{"uac_on_demand","ready","closed","not_started"}.Contains(state)},{"installed",install},{"running",id!=0},{"package",Native.Release(id)},
+       return new D{{"ok",true},{"state",state},{"ready",state=="ready"},{"uac_on_demand",Server.PanelUac},{"can_request",new[]{"uac_on_demand","ready","closed"}.Contains(state)},{"installed",install},{"running",id!=0},{"package",Native.Release(id)},
           {"pid",id},{"mcp_level",self},{"skydive_level",dest},{"desktop",available},{"open",vis},{"focused",focus},{"busy",busy},{"ui_checked",safe&&vis},{"draft",draft},{"voice",voice},{"working",working}};
     }
     internal static bool Bool(D d,string name){
@@ -99,14 +103,18 @@ namespace SkydiveBridge {
        if(!(d[name] is bool))throw new ApplicationException("invalid_"+name);return (bool)d[name];
     }
     internal static D Call(Job job,string tool,D args){
-       bool byTitle=tool=="skydive_run"&&Bool(args,"resolve_by_title");
+       bool byTitle=tool=="skydive_send"?!args.ContainsKey("target_pid"):tool=="skydive_run"&&Bool(args,"resolve_by_title");
        Requested q=Requested.Parse(tool,args,byTitle);
        bool elevated=!Server.NoUac&&(args.ContainsKey("allow_uac")?Bool(args,"allow_uac"):Server.PanelUac);q.CancelTrial=Bool(args,"cancel");
+       string issue=Resident.Blocker(Native.ProcessId());
+       if(issue!=null)return job.Reply(issue);
        if(!Native.ActiveDesktop())return job.Reply("desktop_unavailable");
        if(!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
-       var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q);
+       var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
+       if(!q.Demo&&job.Events!=null)job.Events.Arm(q);
        int id=Native.ProcessId();
+       if(id==0&&!q.Demo)return job.Reply("skydive_not_running");
        if(id!=0&&!Native.Compatible(id)&&!elevated)return job.Reply("integrity_mismatch");
        if(id!=0&&Native.Compatible(id)&&PanelView.Get().overlay!=IntPtr.Zero){
           var s=ViewState.Capture(PanelView.Get());
@@ -121,7 +129,7 @@ namespace SkydiveBridge {
        }
        using(var demo=q.Demo?new Demo(q.Timeout+108):null){
           if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
-          if(job.Async!=null)job.Async.Bind(q);
+          if(q.Demo&&job.Events!=null)job.Events.Arm(q);
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           var panel=PanelView.Get();
           bool launch=ShouldLaunch(panel.overlay!=IntPtr.Zero,panel.pid>0&&SkydiveUI.Host(panel.pid)!=IntPtr.Zero);
@@ -136,6 +144,7 @@ namespace SkydiveBridge {
           }
           id=Native.ProcessId();
           if(id==0)return job.Reply("skydive_not_running");
+          if(!Native.HasUIAccess(id))return job.Reply("uiaccess_missing");
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           if(!q.Demo&&!target.ReadyToSend())return job.Reply("target_changed");
           D result;
@@ -253,17 +262,43 @@ namespace SkydiveBridge {
           if(once!=null)once.Dispose();
        }
     }
+    internal static D Payload(Requested q){
+       D payload=new D{{"demo",q.Demo},{"title",q.Title},{"timeout_sec",q.Timeout},{"cancel",q.CancelTrial}};
+       if(q.Demo)payload["code"]=q.Action;
+       else{
+          payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
+          payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
+          payload["draft_only"]=q.DraftOnly;
+          if(!String.IsNullOrEmpty(q.DoneWhen))payload["done_when"]=q.DoneWhen;
+          if(!String.IsNullOrEmpty(q.Constraints))payload["constraints"]=q.Constraints;
+       }
+       if(q.Tag!=null)payload["tag"]=q.Tag;
+       return payload;
+    }
+    // Only send the matched state, never native reply text, to the panel helper.
+    static bool KnownState(string state){
+       return state=="pending"||state=="result"||state=="unverified"||
+              state=="takeover"||state=="failed"||state=="question";
+    }
+    internal static string Heartbeat(bool cancel,bool proof,string state){
+       if(cancel)return "cancel";
+       return (proof?"accepted":"alive")+(KnownState(state)?"|"+state:"");
+    }
+    internal static bool ApplyHeartbeat(string line,Job job,ManualResetEvent receipt){
+       if(line==null||line.Length>32)return false;
+       var words=line.Split('|');
+       if(words.Length>2||words[0]!="alive"&&words[0]!="accepted")return false;
+       if(words.Length==2){
+          if(!KnownState(words[1]))return false;
+          job.NativeState=words[1];
+       }
+       if(words[0]=="accepted")receipt.Set();else receipt.Reset();
+       return true;
+    }
     static D Exchange(NamedPipeServerStream pipe,Job job,Demo demo,Requested q,Target target){
        using(var rw=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true})
        using(var rr=new StreamReader(pipe,Encoding.UTF8,false,2048,true)){
-               D payload=new D{{"demo",q.Demo},{"title",q.Title},{"timeout_sec",q.Timeout},{"cancel",q.CancelTrial}};
-               if(q.ReplyTag!=null)payload["reply_tag"]=q.ReplyTag;
-               if(q.Demo)payload["code"]=demo.Code;
-               else{
-                  payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
-                  payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
-                  payload["draft_only"]=q.DraftOnly;
-               }
+               D payload=Payload(q);
                if(job.Cancelled)return job.Reply("cancelled_before_send");
                job.Submitted=true; // until the helper confirms the exact outcome, do not retry.
                rw.WriteLine(Json.Make(payload));
@@ -273,8 +308,10 @@ namespace SkydiveBridge {
                  if(clock.ElapsedMilliseconds>(q.Timeout+24)*1000)return job.Reply("helper_state_unknown");
                  try{
                     bool cancel=job.Cancelled||(q.Demo?demo.Closed:!target.Valid());
-                    bool yes=!cancel&&(q.Demo?demo.Accepted&&demo.Clicks==1:target.Contains());
-                    rw.WriteLine(cancel?"cancel":yes?"accepted":"alive");
+                    string phase=job.NativeState;
+                    bool yes=!cancel&&(q.Demo?demo.Accepted&&demo.Clicks==1:
+                        (phase==null||phase=="result"||phase=="unverified")&&target.Contains());
+                    rw.WriteLine(Heartbeat(cancel,yes,phase));
                  }
                  catch(IOException){break;}
                }
@@ -306,14 +343,13 @@ namespace SkydiveBridge {
                    q=Requested.Parse("skydive_run",d);
                    if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
                }
-               if(d.ContainsKey("reply_tag"))q.ReplyTag=Json.Str(d,"reply_tag");
-               var target=new Target(q);
+               if(d.ContainsKey("tag"))q.Tag=Json.Str(d,"tag");
+               var target=new Target(q){CheckUniqueTitle=!q.Demo};
                using(var callingProcess=Process.GetProcessById(pid))
                using(var receipt=new ManualResetEvent(false)){
                   var listen=new Thread(new ThreadStart(delegate{
                     try{string line;while((line=reader.ReadLine())!=null){
-                       if(line=="accepted")receipt.Set();
-                       else if(line!="alive")break;
+                       if(!ApplyHeartbeat(line,j,receipt))break;
                     }}catch{}j.Cancelled=true;
                   }));listen.IsBackground=true;listen.Start();
                   var ui=new SkydiveUI(j,q.Demo,target);

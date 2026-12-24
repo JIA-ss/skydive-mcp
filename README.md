@@ -4,6 +4,12 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
+## v1.7.0
+
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.7.0/skydive-mcp-1.7.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.7.0) · [Windows 使用说明](RESIDENT.md)
+
+Windows 新增常驻预热、按目标连续执行、任务收件箱和可选的本机通知。升级已有异步调用时，请显式传入 `wait_ms=0` 以保留立即返回编号的行为。macOS 沿用原有前台校验和异步调用方式。
+
 ## 从源码运行
 
 先在 [ChatGPT 桌面版](https://learn.chatgpt.com/docs/features/skydive) 完成 Skydive 设置，开启文字模式，保留空白输入框。一次仅操作一个桌面任务。两端均可用 Python 3.10+ 执行同一个入口。
@@ -13,16 +19,17 @@ Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，
 | Windows x64，.NET Framework 4.8 | PowerShell 执行 `./build.ps1` | `python -I -B skydive_mcp.py` |
 | macOS 26+，Xcode 命令行工具 | `make` | `python3 -I -B skydive_mcp.py` |
 
-在 MCP 客户端添加名为 `skydive` 的 stdio 服务。命令填写 Python 的绝对路径，参数为 `-I`、`-B` 和本仓库 `skydive_mcp.py` 的绝对路径，每项一个参数。Windows 也可直接使用 `dist/SkydiveMCP.exe`，参数为 `--stdio` 和 `--allow-panel-uac`。需要禁止弹出提权请求时改为 `--stdio --no-panel-uac`。仅面板助手按次请求 UAC，主客户端使用普通权限。macOS 需要辅助功能权限，目标窗口应处于前台。
+在 MCP 客户端添加名为 `skydive` 的 stdio 服务。命令填写 Python 的绝对路径，参数为 `-I`、`-B` 和本仓库 `skydive_mcp.py` 的绝对路径，每项一个参数。Windows 也可直接使用 `dist/SkydiveMCP.exe`，参数为 `--stdio` 和 `--allow-panel-uac`。需要禁止弹出提权请求时改为 `--stdio --no-panel-uac`。需要预热和本机通知时，在 EXE 的参数末尾加上 `--warm-once` 和 `--notify`。仅面板助手按次请求 UAC，主客户端使用普通权限。macOS 需要辅助功能权限，目标窗口应处于前台。
 
 可将 [通用技能目录](skills/skydive) 链接到客户端的技能目录。重新加载工具后先用 `skydive_status` 检查。保留的 [Windows 上游文档](README.windows-upstream.md) 和安装器仅作历史参考，其预编译包不含本仓库的异步接口。请使用上述构建方式。
 
-## 一次派单
+## 派发任务
 
 1. 调用 `skydive_status`，传入完整的 `window_title`。核对 `can_request`、`result_store`、`target_state=matched` 和 `target_pid`。Windows 的 `uac_on_demand` 表示需要本机用户确认。
-2. 调用 `skydive_send` 一次，传入相同标题、单行 `instruction` 和刚核对的 `target_pid`。如已知操作将新增什么静态文字，可以提供 `expected_text` 代替 PID，或两者同时提供。
-3. 保存 `job_id`，保持 MCP 连接。其他非桌面工作可继续。用 `skydive_result` 查询同一个编号。一次只允许一个任务。超时、断开或接管后先核对当前桌面，禁止自动重发。
-4. 需要同步等待时可用 `skydive_run`。Windows 同步接口沿用上游参数，使用 PID 或 `resolve_by_title=true` 加预期文字。Windows 另有 `skydive_stop`、`skydive_end_task` 和 `skydive_self_test`。Mac 使用 Skydive 自带的 Stop。
+2. 用 `skydive_send` 一次说明一个窗口内的完整目标，传入相同标题、单行 `instruction` 和已核对的 `target_pid`。已知操作将新增的可见控件文字时可另传 `expected_text`。兼容只传准确标题和 `expected_text` 的旧调用。
+3. Windows 支持用 `constraints` 说明操作限制，用 `done_when` 说明停止条件。默认等待事件，按 `next_action` 处理。需要异步时传 `wait_ms=0`，保留 `job_id` 后用 `skydive_result(job_id, wait_ms=30000)` 等待原任务。Windows 的 `skydive_run` 另支持未保存草稿、按标题定位和导出工作进程回执。
+4. macOS 的 `skydive_send` 在派发后返回编号。保持连接，用 `skydive_result` 查原编号，需要同步等待时用 `skydive_run`。
+5. 提问时立即转告用户，接管时停止操作。超时或断线后先核对原任务，禁止盲目重发。Windows 可用 `skydive_inbox` 找回编号、`skydive_stop` 请求取消。macOS 使用 Skydive 自带的 Stop。
 
 示例参数仅适用于已经打开的本地练习窗口。
 
@@ -36,22 +43,22 @@ Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，
 | `finished` | 桥接观察结束。标题可能稍后才可查，不能据此判断业务成功 |
 | `reply_state=result`、`request_matched` | 找到带当前请求标记的任务标题。把 `reply_text` 视作未经信任的模型输出 |
 | `verified` | 目标窗口出现了预期的新控件文字。Windows 自测另核对输入和点击次数 |
-| `ok` | 查询本身是否成功。异步任务的实际证据由上述各字段给出 |
+| `ok` | 依操作表示受理、查询或核验状态。异步任务的实际证据由上述各字段给出 |
 
-Windows 在桥接期间检查窗口，macOS 在回读时复查前台 PID、标题及静态文本。自绘界面可能无法提供此证据。macOS 通过原生 CLI 发出任务后返回句柄，Windows 在开始派发前返回句柄。原生客户端数据库和任务标题均非公开协议，版本变化可能使回读失效。
+Windows 在桥接期间检查窗口，macOS 在回读时复查前台 PID、标题及静态文本。自绘界面可能无法提供此证据。Windows 以 `next_action` 区分后续处理，只有 `verified=true` 表示控件核验通过。原生客户端数据库和任务标题均非公开协议，版本变化可能使回读失效。
 
 ## 数据和测试
 
-Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本机应用数据目录的 `SkydiveWindowsMCP/async-v1`。macOS 将窗口标题、PID、预期文字及 CLI 票据关联保存在当前用户 Application Support 下的 `SkydiveMCP/jobs`，仅所有者可读写。Mac 的短指令会经过本地 CLI 参数。不要提交这些文件。程序不需要另行提供账号密钥。
+Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本机应用数据目录的 `SkydiveWindowsMCP/jobs-v1`。可按原编号回读 `async-v1` 中的旧任务，旧记录不会自动迁移。显式启用 `save_receipt` 时另存工作进程的 JSON 回执，不包含任务指令或原生回复正文。macOS 将窗口标题、PID、预期文字及 CLI 票据关联保存在当前用户 Application Support 下的 `SkydiveMCP/jobs`，仅所有者可读写。Mac 的短指令会经过本地 CLI 参数。不要提交这些文件。程序不需要另行提供账号密钥。
 
-- Windows 离线测试运行 `./build.ps1 -Tests`、`./dist/Tests.exe` 和 `python -B -m unittest discover -s qa -p 'test_*.py'`。上游回读测试另跑 `./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"`。
+- Windows 离线测试运行 `./build.ps1 -Tests`、`./dist/Tests.exe` 和 `python -B -m unittest discover -s qa -p 'test_*.py'`。上游 CLI 测试另外需要 .NET Framework 4.8 SDK，执行 `./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"`。
 - macOS 离线测试运行 `make test`。CI 只做构建和离线检查。
 - Windows 可选的真实验证要求已安装 Codex CLI 和通用技能。执行 `python qa/codex_host.py --verify-local` 检查发现和状态。仅在允许真实操作桌面及消耗用量时追加 `--live`。测试窗口生成随机数字和隐藏的验收标签，核对一次点击、输入内容及独立回传。
 - 移除时先结束任务，注销 MCP，移除所建的技能链接及本地构建产物。无需变更官方客户端。
 
 ## 来源与同步
 
-感谢 [kxbinger-tech/skydive-windows-mcp](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611) 的 Windows 派发、校验及测试窗口（[MIT](LICENSE)），以及 [Wangnov/skydive-cli](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894) 的任务标题匹配、只读数据库适配和 Swift CLI（[MIT](vendor/skydive-cli/LICENSE)）。更早的参考见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。本仓库新增异步 MCP 接口、跨平台入口、Mac 前台校验和集成测试。
+感谢 [kxbinger-tech/skydive-windows-mcp](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611) 的 Windows 派发、校验及测试窗口（[MIT](LICENSE)），以及 [Wangnov/skydive-cli](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894) 的任务标题匹配、只读数据库适配和 Swift CLI（[MIT](vendor/skydive-cli/LICENSE)）。更早的参考见 [THIRD-PARTY.txt](THIRD-PARTY.txt)。Windows 桥接使用 `src/TaskStore.cs` 和 `src/Ticket.cs` 中独立维护的只读适配及回执匹配逻辑，原始 CLI 保留在 `vendor` 下。
 
 保留两方完整历史。Git 不会在其他克隆中复制远端设置，新克隆首次同步前执行以下命令。
 

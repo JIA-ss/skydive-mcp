@@ -38,7 +38,7 @@ try:
     server=next(a for a in res['data'] if a['name']=='skydive')
     result['tools']=list(server['tools'])
     print('tools',result['tools'],flush=True)
-    assert set(result['tools'])=={'skydive_status','skydive_run','skydive_stop','skydive_self_test','skydive_end_task','skydive_send','skydive_result'}
+    assert set(result['tools'])=={'skydive_status','skydive_run','skydive_stop','skydive_self_test','skydive_end_task','skydive_send','skydive_result','skydive_inbox'}
     assert {'finish_on_success','save_receipt','resolve_by_title','draft_only'} <= set(server['tools']['skydive_run']['inputSchema']['properties'])
     assert 'window_title' in server['tools']['skydive_status']['inputSchema']['properties']
     assert set(server['tools']['skydive_run']['inputSchema']['required'])=={'window_title','instruction'}
@@ -52,7 +52,7 @@ try:
     check=rpc(5,'mcpServer/tool/call',{'threadId':thread['thread']['id'],'server':'skydive','tool':'skydive_status','arguments':{}})
     result['temporary_thread_status']=json.loads(check['content'][0]['text'])
     assert (result['temporary_thread_status']['can_request'] or result['temporary_thread_status'].get('no_uac')) and not check.get('isError')
-    assert result['temporary_thread_status']['bridge_version']=='1.5.0'
+    assert result['temporary_thread_status']['bridge_version']=='1.7.0'
     result['no_model_turn']=True
     print('Native host status',result['temporary_thread_status'],flush=True)
     if '--live' in sys.argv:
@@ -63,18 +63,18 @@ try:
             def tool(seq,name,arguments):
                 check=rpc(seq,'mcpServer/tool/call',{'threadId':thread['thread']['id'],'server':'skydive','tool':name,'arguments':arguments})
                 return json.loads(check['content'][0]['text'])
-            accepted=tool(6,'skydive_send',args)
+            accepted=tool(6,'skydive_send',dict(args,wait_ms=0))
             print('dispatch',accepted,flush=True)
-            assert accepted['state']=='accepted'
+            assert 'job_id' in accepted and not accepted.get('retry_safe')
             previous=None
             finish_seen=None
             for seq in range(7,197):
-                detail=tool(seq,'skydive_result',{'job_id':accepted['job_id']})
+                detail=tool(seq,'skydive_result',{'job_id':accepted['job_id'],'wait_ms':30000})
                 pair=(detail['state'],detail.get('reply_state'))
                 if pair!=previous:
                     print('poll',pair,flush=True)
                     previous=pair
-                if detail.get('finished') and (not detail.get('submitted') or pair[1] in ('result','failed')):break
+                if detail.get('finished') and (not detail.get('submitted') or pair[1] in ('result','failed','question','takeover')):break
                 if detail.get('finished'):
                     finish_seen=finish_seen or time.monotonic()
                     if time.monotonic()-finish_seen>6:break

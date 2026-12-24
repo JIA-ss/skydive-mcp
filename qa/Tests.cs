@@ -17,6 +17,7 @@ namespace SkydiveBridge {
      public string Activity(){
        steps++;
        if(mode=="handover")return "manual_takeover";
+       if(mode=="offline"||mode=="reconnect"&&steps==2)return "connection_error";
        if(mode=="session")throw new ApplicationException("session_changed");
        if(mode=="stop"||mode=="stopFail")return stop&&mode=="stop"?"idle":"working";
        if(mode=="hidden")return steps==1?"working":"hidden";
@@ -37,10 +38,10 @@ namespace SkydiveBridge {
        Check(test,rejected);
     }
     [STAThread] public static void Main(){
-       var tagged=new Requested{Title="Example",Action="Check the label",ReplyTag="0123456789ABCDEF"};
-       Check("tagged request is deterministic",tagged.Prompt()==tagged.Prompt()&&tagged.Prompt().Contains(tagged.ReplyTag));
+       var tagged=new Requested{Title="Example",Action="Check the label",Tag="0123456789ABCDEF"};
+       Check("tagged request is deterministic",tagged.Prompt()==tagged.Prompt()&&tagged.Prompt().Contains(tagged.Tag));
        Check("normal request keeps its original prompt",!new Requested{Title="Example",Action="Check"}.Prompt().Contains("task title"));
-       tagged.ReplyTag="not a valid tag";
+       tagged.Tag="not a valid tag";
        bool refused=false;
        try{tagged.Prompt();}catch(ApplicationException){refused=true;}
        Check("untrusted tag cannot supply instructions",refused);
@@ -55,6 +56,7 @@ namespace SkydiveBridge {
           var got=AsyncReceipt.Result(key);
           Check("lookup success and UI failure remain distinct",true.Equals(got["ok"])&&false.Equals(got["operation_ok"])&&false.Equals(got["verified"]));
           Check("do not persist diagnostics",!got.ContainsKey("diagnostic"));
+          Check("legacy ID remains readable after upgrade",Json.Str(Delivery.Recover(key,0),"state")=="idle_unverified");
        }finally{
           System.IO.File.Delete(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkydiveWindowsMCP","async-v1",key+".bin"));
        }
@@ -78,6 +80,33 @@ namespace SkydiveBridge {
        Rejected("credential workflow",new D{{"target_pid",888},{"window_title","test"},{"instruction","输入密码"}});
        Rejected("multiline control characters",new D{{"target_pid",888},{"window_title","test"},{"instruction","part1\r\npart2"}});
        Check("ordinary task does not need synthetic proof",Requested.Parse("skydive_run",new D{{"target_pid",888},{"window_title","test"},{"instruction","open menu"}}).Expected=="");
+       s=new Sim{mode="reconnect"};r=Run(s,()=>s.submitted);
+       Check("transient panel interruption does not split a goal",(bool)r["verified"]&&s.submissions==1);
+       s=new Sim{mode="offline"};r=Run(s,()=>false,7,new Job{NativeState="pending"});
+       Check("persistent connection error wakes without retry",Json.Str(r,"state")=="connection_error"&&!s.stop&&!(bool)r["retry_safe"]);
+       var fields=new D{{"window_title","Test"},{"target_pid",20},{"instruction","定位条目"},{"constraints","只读"},{"done_when","看到详情后停止"},{"expected_text","Only seen by parent"}};
+       var goal=Requested.Parse("skydive_send",fields);goal.Tag="1234567890ABCDEF";
+       Check("one bounded goal",goal.Timeout==90&&goal.Prompt().Contains("定位条目")&&goal.Prompt().Contains("只读")&&goal.Prompt().Contains("看到详情后停止"));
+       var payload=Assistant.Payload(goal);
+       var parsed=Requested.Parse("skydive_run",payload);parsed.Tag=Json.Str(payload,"tag");
+       Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
+       fields["constraints"]="输入密码";Rejected("sensitive constraint rejected",fields);
+       fields["constraints"]="只读";fields["done_when"]=new string('x',121);Rejected("completion limit",fields);
+       fields["done_when"]="x\rY";Rejected("completion single line",fields);
+       var helper=new Job();
+       using(var signal=new ManualResetEvent(false)){
+          Check("native state across panel pipe",Assistant.ApplyHeartbeat(Assistant.Heartbeat(false,false,"pending"),helper,signal)&&helper.NativeState=="pending"&&!signal.WaitOne(0));
+          Check("proof and reply independent",Assistant.ApplyHeartbeat(Assistant.Heartbeat(false,true,"result"),helper,signal)&&helper.NativeState=="result"&&signal.WaitOne(0));
+          Check("cleared proof",Assistant.ApplyHeartbeat("alive",helper,signal)&&!signal.WaitOne(0));
+          Check("unknown payload refused",Assistant.Heartbeat(false,false,"raw")=="alive"&&!Assistant.ApplyHeartbeat("alive|raw",helper,signal)&&!Assistant.ApplyHeartbeat("alive|pending|result",helper,signal));
+          Check("cancel overrides proof",!Assistant.ApplyHeartbeat(Assistant.Heartbeat(true,true,"result"),helper,signal));
+       }
+       s=new Sim{mode="stop"};r=Run(s,()=>s.submitted,3,new Job{NativeState="question"});
+       Check("question returns without stopping or marking success",Json.Str(r,"state")=="needs_input"&&!(bool)r["verified"]&&!s.stop);
+       s=new Sim{mode="stop"};r=Run(s,()=>false,3,new Job{NativeState="takeover"});
+       Check("takeover forbids further action",Json.Str(r,"state")=="manual_takeover"&&!s.stop);
+       s=new Sim{mode="stop"};r=Run(s,()=>false,3,new Job{NativeState="failed"});
+       Check("failure ends the workflow",Json.Str(r,"state")=="native_failed"&&!s.stop);
        var formArgs=new D{{"window_title","Practice"},{"instruction","只填一行 A12 数量1 金额4.85"},{"draft_only",true}};
        var form=Requested.Parse("skydive_run",formArgs,true);
        Check("explicit form supports lookup without synthetic receipt",form.DraftOnly&&form.Expected==""&&form.Timeout==115);

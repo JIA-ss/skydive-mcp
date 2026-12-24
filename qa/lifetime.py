@@ -12,15 +12,11 @@ def build(root):
         txt=read(name)
         if name=='TurnScope.cs':txt=txt.replace('IdleSeconds=600','IdleSeconds=4')
         write(name,txt)
-    for name in ('TaskStore.cs','Ticket.cs'):
-        write(name,(base/'vendor/skydive-cli/windows'/name).read_text('utf-8-sig'))
-    # Isolate receipt storage for this temporary test build.
-    write('AsyncReceipt.cs', read('AsyncReceipt.cs')
-          .replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")')
-          .replace('using(var db=new TaskStore(TaskStore.Locate())){db.HighWater();return true;}', 'return false;'))
+    for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Delivery.cs','AsyncReceipt.cs'):
+        write(name,read(name).replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")'))
     write('QuickRun.cs',read('QuickRun.cs').replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)','Environment.GetEnvironmentVariable("CODEX_HOME")'))
     s=read('Runner.cs')
-    s=s[:s.index('       if(!Native.ActiveDesktop())return job.Reply')]+'''       if(!elevated)return job.Reply("integrity_mismatch");
+    s=s[:s.index('       string issue=Resident.Blocker(')]+'''       if(!elevated)return job.Reply("integrity_mismatch");
        return Assistant.Invoke(job,null,q,null);
     }
  }
@@ -29,7 +25,7 @@ def build(root):
     s=s.replace('if(!q.Demo&&target.CheckUniqueTitle&&!target.ReadyToSend())return job.Reply("target_changed");','')
     s=s.replace('!target.Valid()','false').replace('target.Contains()','true').replace('if(!q.Demo&&true)','if(q.Demo)')
     s=s.replace('if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;','if(q.Pid!=1)return 87;')
-    s=s.replace('var target=new Target(q);','')
+    s=s.replace('var target=new Target(q){CheckUniqueTitle=!q.Demo};','')
     s=s[:s.index('                  var ui=new SkydiveUI(j,q.Demo,target);')]+'''                  var clock=Stopwatch.StartNew();
                   while(!j.Cancelled&&clock.ElapsedMilliseconds<(q.Action=="wait"?4000:175))Thread.Sleep(15);
                   j.Submitted=true;D r=j.Reply(j.Cancelled?"cancelled":"verified",!j.Cancelled);
@@ -103,7 +99,7 @@ def run(exe,no_uac=False):
             d=tool(a,args=dict(job,allow_uac=True))
             check('no-prompt mode cannot be overridden by a tool',d['state']=='integrity_mismatch' and not d['submitted'])
             return
-        check('seven tools',len(recv(send('tools/list',{}))['result']['tools'])==7)
+        check('eight tools',len(recv(send('tools/list',{}))['result']['tools'])==8)
         check('untrusted arguments rejected','error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,turn_id=guid())})))
         check('no UAC mode',tool(a,args=dict(job,allow_uac=False))['state']=='integrity_mismatch')
         check('missing metadata uses one-shot',tool({})['helper_exited'])
@@ -112,17 +108,24 @@ def run(exe,no_uac=False):
         check("unsupported save path rejected",'error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,receipt_path="out.json")})))
         for name in ['finish_on_success','save_receipt','draft_only']:
             check('reject non-boolean '+name,'error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,**{name:"true"})})))
+        def worker_receipt(report):
+            # Export only the worker report, without the native reply or the job envelope.
+            data=json.loads(Path(report['receipt_path']).read_text('utf8'))
+            return (data.get("id")==report["job_id"] and data.get("state")==report["state"] and
+                    data.get("verified")==report["verified"] and data.get("receipt_saved") and
+                    all(data[k]==report[k] for k in data if k!='wall_ms') and
+                    not {"reply_text", "instruction", "job_id"}.intersection(data))
         retained=tool(a,args=dict(job,save_receipt=True))
         rpid=retained['helper_pid']
         path=Path(retained['receipt_path'])
-        check('opt-in receipt matches returned data',path.parent==home/'SkydiveWindowsMCP/receipts' and json.loads(path.read_text('utf8'))==retained and retained['receipt_saved'])
+        check('opt-in receipt matches returned data',path.parent==home/'SkydiveWindowsMCP/receipts' and worker_receipt(retained) and retained['receipt_saved'])
         check('receipt excludes inputs','Fixture' not in path.read_text('utf8') and 'inspect' not in path.read_text('utf8'))
         check('receipt preserves reuse',not gone(rpid) and retained['task_helper_active'])
         fail=tool(a,args=dict(job,finish_on_success=True,allow_uac=False))
         check("no end on unverified attempt",not fail['verified'] and not gone(rpid) and 'receipt_path' not in fail)
         last=tool(a,args=dict(job,finish_on_success=True,save_receipt=True))
         check('last action closes reused process',last['helper_pid']==rpid and last['helper_exited'] and last['helper_reused'] and not last['task_helper_active'] and gone(rpid))
-        check('final receipt includes closure',json.loads(Path(last['receipt_path']).read_text('utf8'))==last and last['task_end']=='completed')
+        check('final receipt includes closure',worker_receipt(last) and last['task_end']=='completed')
         check('no extra end required',tool(a,'skydive_end_task')['state']=='idle')
         pending=recv(send('tools/call',{'name':'skydive_run','_meta':a,'arguments':dict(job,draft_only=True,timeout_sec=120)}))
         form=decode(pending)
