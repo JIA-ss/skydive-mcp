@@ -4,9 +4,11 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.9.0
+## v1.10.0
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.9.0/skydive-mcp-1.9.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.9.0) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.10.0/skydive-mcp-1.10.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.10.0) · [Windows 使用说明](RESIDENT.md)
+
+Windows 版修复了 Skydive 发送指令后，面板收起时焦点落到桌面或任务栏、导致首次点击失败的问题。仅在提交后 450 毫秒内、目标仍匹配且未检测到新输入时，桥接才会尝试一次把焦点交还给目标窗口。详见[焦点交接与诊断](RESIDENT.md#焦点交接与诊断)。
 
 Windows 支持把同一窗口内的完整目标、输入和停止条件一次交给 Skydive。桥接在原生操作期间推送进度，支持按任务编号等待变化，也能按需观察指定界面标记。面板助手可在同一 MCP 连接内复用。macOS 沿用原有前台校验和异步调用方式。
 

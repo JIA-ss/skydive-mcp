@@ -12,20 +12,22 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using D=System.Collections.Generic.Dictionary<string,object>;
 namespace SkydiveBridge {
- // Counts only sampled changes between window groups. No text, titles, input,
+ // Only window group transitions and relative times are recorded. No text, titles, input,
  // screenshots or unrelated process identifiers are captured.
  internal sealed class FocusTrace:IDisposable {
     readonly int target;
+    readonly Stopwatch clock;
+    readonly List<string> transitions=new List<string>();
     readonly object gate=new object();
     readonly Timer timer;
     IntPtr previous;
     string last;
     int changes,returns,chat,panels;
     bool done;
-    internal FocusTrace(int pid){
-       target=pid;
+    internal FocusTrace(int pid,Stopwatch elapsed){
+       target=pid;clock=elapsed;
        Sample(null);
-       timer=new Timer(Sample,null,100,100);
+       timer=new Timer(Sample,null,25,25);
     }
     void Sample(object unused){
        lock(gate)try{
@@ -39,7 +41,10 @@ namespace SkydiveBridge {
              var name=Native.BinName(pid);
              if(String.Equals(name,"Skydive.exe",StringComparison.OrdinalIgnoreCase))group="panel";
              if(String.Equals(name,"ChatGPT.exe",StringComparison.OrdinalIgnoreCase))group="chat";
+             if(String.Equals(name,"explorer.exe",StringComparison.OrdinalIgnoreCase))group=Native.ShellSurface(h)?"shell":"explorer";
+             if(String.Equals(name,"Codex.exe",StringComparison.OrdinalIgnoreCase))group="host";
           }
+          if(group!=last&&transitions.Count<16)transitions.Add(clock.ElapsedMilliseconds+" "+group);
           previous=h;
           if(last!=null&&last!=group){
              changes++;
@@ -54,7 +59,7 @@ namespace SkydiveBridge {
        lock(gate){
           Sample(null);
           done=true;
-          return new D{{"sample_ms",100},{"changes",changes},{"target_entries",returns},{"panel_entries",panels},{"chat_entries",chat},{"last",last??"unknown"}};
+          return new D{{"sample_ms",25},{"transitions",transitions.ToArray()},{"changes",changes},{"target_entries",returns},{"panel_entries",panels},{"chat_entries",chat},{"last",last??"unknown"}};
        }
     }
     public void Dispose(){lock(gate)done=true;timer.Dispose();}
@@ -113,8 +118,8 @@ namespace SkydiveBridge {
        if(id==0&&!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
        var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
-       if(!q.Demo&&job.Events!=null)job.Events.Arm(q,target.VisibleMarker);
-       long armed=job.Age.ElapsedMilliseconds;
+       bool checkEntry=!q.Demo&&job.Events!=null&&q.CanIncludeEntryHint();
+       long armed=0;
        if(id==0&&!q.Demo)return job.Reply("skydive_not_running");
        if(id!=0&&!Native.Compatible(id)&&!elevated)return job.Reply("integrity_mismatch");
        var panel=PanelView.Get(id);
@@ -123,7 +128,7 @@ namespace SkydiveBridge {
           if(s.Busy||s.Voice||!String.IsNullOrEmpty(s.Value))return job.Reply("existing_draft_or_busy");
        }
        long activateStart=0,activateMs=0;
-       using(var trace=q.Demo?null:new FocusTrace(target.Pid)){
+       using(var trace=q.Demo?null:new FocusTrace(target.Pid,job.Age)){
        if(!q.Demo){
           if(!target.ReadyToSend())return job.Reply("target_changed");
           if(target.Contains())return job.Reply("precondition_already_matches");
@@ -131,10 +136,15 @@ namespace SkydiveBridge {
           activateStart=job.Age.ElapsedMilliseconds;
           if(!ActivateTarget(target,job))return job.Reply("target_not_foreground");
           activateMs=job.Age.ElapsedMilliseconds-activateStart;
+          if(job.Events!=null){
+             q.FocusedEntry=checkEntry&&target.FocusedEntry();
+             job.Events.Arm(q,target.VisibleMarker);
+             armed=job.Age.ElapsedMilliseconds;
+          }
        }
        using(var demo=q.Demo?new Demo(q.Timeout+108):null){
           if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
-          if(q.Demo&&job.Events!=null)job.Events.Arm(q);
+          if(q.Demo&&job.Events!=null){job.Events.Arm(q);armed=job.Age.ElapsedMilliseconds;}
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           panel=PanelView.Get(id);
           bool launch=ShouldLaunch(panel.overlay!=IntPtr.Zero,panel.pid>0&&SkydiveUI.Host(panel.pid)!=IntPtr.Zero);
@@ -165,6 +175,7 @@ namespace SkydiveBridge {
           }
           result["panel_launch"]=launch;
           result["armed_ms"]=armed;
+          result["focused_editor_hint"]=q.FocusedEntry;
           result["activate_ms"]=activateMs;
           if(trace!=null)result["focus_trace"]=trace.Report();
           if(!q.Demo&&true.Equals(Json.Get(result,"verified"))){
@@ -290,6 +301,7 @@ namespace SkydiveBridge {
           payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
           payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
           payload["draft_only"]=q.DraftOnly;
+          if(q.FocusedEntry)payload["entry_hint"]=true;
           if(!String.IsNullOrEmpty(q.DoneWhen))payload["done_when"]=q.DoneWhen;
           if(!String.IsNullOrEmpty(q.Constraints))payload["constraints"]=q.Constraints;
        }
@@ -370,6 +382,7 @@ namespace SkydiveBridge {
                q=new Requested{Demo=true,Pid=pid,Title=title,Action=code,Timeout=Json.Number(d,"timeout_sec",48,10,90),CancelTrial=Runner.Bool(d,"cancel")};
                }else{
                    q=Requested.Parse("skydive_run",d);
+                   q.FocusedEntry=Runner.Bool(d,"entry_hint");
                    if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
                }
                if(d.ContainsKey("tag"))q.Tag=Json.Str(d,"tag");

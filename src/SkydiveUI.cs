@@ -93,6 +93,10 @@ namespace SkydiveBridge {
     int[] editorId,buttonId;
     string cleanup="none";
     bool handedBack;
+    uint? inputStamp;
+    long submittedAt;
+    string handoff;
+    long handoffMs=-1;
     IntPtr original;
     string draft;
 
@@ -102,6 +106,7 @@ namespace SkydiveBridge {
        result["panel_input"]=background?"background_uia":original!=IntPtr.Zero?"focused":"none";
        result["panel_cleanup"]=cleanup;
        result["panel_expanded"]=Debug.ContainsKey("expanded");
+       if(handoff!=null){result["focus_handoff"]=handoff;result["handoff_ms"]=handoffMs;}
        if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
        if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
     }
@@ -247,6 +252,43 @@ namespace SkydiveBridge {
           ((InvokePattern)p).Invoke();Debug["commit"]="button";
        }else if(!background){v.Key(13); Debug["commit"]="enter";}
        else throw new ApplicationException("submit_button_changed");
+       submittedAt=job.Age.ElapsedMilliseconds;
+       inputStamp=Native.InputStamp();
+    }
+    internal static bool MayReturnFocus(bool eligible,bool sameTarget,bool interrupted,
+        uint? stamp,uint? now,long delay){
+       return eligible&&sameTarget&&!interrupted&&stamp.HasValue&&stamp==now&&delay>=0&&delay<=450;
+    }
+    // The Windows composer can collapse to the shell instead of the original
+    // app. Return once during that transition, never from a third-party window
+    // or a File Explorer window, and never after fresh input or a takeover.
+    void ObserveHandoff(PanelView v,ViewState s){
+       if(handoff!=null||isTest||target==null||submittedAt==0)return;
+       try{
+          var front=Native.GetForegroundWindow();
+          handoffMs=job.Age.ElapsedMilliseconds-submittedAt;
+          if(front==target.Handle){handoff="native";return;}
+          bool shell=Native.ShellSurface(front);
+          if(background||(!shell&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
+             handoff="other";return;
+          }
+          if(job.Cancelled||s.Error||s.Voice||!String.IsNullOrEmpty(s.Value)&&s.Value!=draft){
+             handoff="interrupted";return;
+          }
+          if(!s.Busy&&handoffMs<=450)return;
+          bool valid=target.ReadyToSend()&&Native.IsWindowEnabled(target.Handle);
+          bool interrupted=!s.Busy||job.Cancelled||job.NativeState!=null||!Native.NormalKeys()||
+              !Native.IsWindowEnabled(front)||!Native.ActiveDesktop();
+          var stamp=Native.InputStamp();
+          if(!MayReturnFocus(Native.GetForegroundWindow()==front,valid,interrupted,inputStamp,
+                             stamp,job.Age.ElapsedMilliseconds-submittedAt)){
+             handoff=stamp!=inputStamp?"new_input":"skipped";return;
+          }
+          if(job.Cancelled||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){
+             handoff="interrupted";return;
+          }
+          handoff=Native.SetForegroundWindow(target.Handle)?(shell?"shell_return":"panel_return"):"denied";
+       }catch{handoff="unknown";}
     }
     public string Activity(){
        for(int k=0;;k++){
@@ -260,6 +302,7 @@ namespace SkydiveBridge {
     string InspectActivity(){
        var v=PanelView.Get(pid);if(v.pid!=pid)throw new ApplicationException("session_changed");
        var st=ViewState.Capture(v);
+       ObserveHandoff(v,st);
        if(isTest)Debug["connection_error"]=st.Error;
        if(st.Slow) Debug["slow_connection"]=true;
        if(st.Error) Debug["connection_error"]=true;

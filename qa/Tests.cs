@@ -90,6 +90,23 @@ namespace SkydiveBridge {
        var payload=Assistant.Payload(goal);
        var parsed=Requested.Parse("skydive_run",payload);parsed.Tag=Json.Str(payload,"tag");
        Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
+       var inputGoal=new Requested{Title="Fixture",Pid=1,Action="在名称框填入样例，点击一次验证。",Timeout=30,Tag="0123456789ABCDEF"};
+       Check("eligible typing task gets conditional focus context",inputGoal.CanIncludeEntryHint()&&!inputGoal.Prompt().Contains("直接键入"));
+       inputGoal.FocusedEntry=true;
+       var inputPayload=Assistant.Payload(inputGoal);
+       var helperGoal=Requested.Parse("skydive_run",inputPayload);
+       helperGoal.FocusedEntry=Runner.Bool(inputPayload,"entry_hint");helperGoal.Tag=Json.Str(inputPayload,"tag");
+       Check("helper preserves exact focus context and guards",helperGoal.Prompt()==inputGoal.Prompt()&&helperGoal.Prompt().Contains("确认焦点仍在目标框")&&helperGoal.Prompt().Contains("访问凭据"));
+       inputGoal.FocusedEntry=false;
+       inputGoal.Action="点击输入框，键入内容";Check("explicit click takes precedence",!inputGoal.CanIncludeEntryHint());
+       inputGoal.Action="enter an example";inputGoal.Constraints="只读";
+       Check("read-only task has no typing suggestion",!inputGoal.CanIncludeEntryHint());
+       inputGoal.Constraints=null;inputGoal.Action="填写"+new string('a',798);
+       Check("long action takes precedence over hint",!inputGoal.CanIncludeEntryHint()&&inputGoal.Prompt().Length<=Requested.PromptLimit);
+       inputGoal.Constraints=new string('b',160);
+       bool tooLong=false;
+       try{inputGoal.CanIncludeEntryHint();}catch(ApplicationException err){tooLong=err.Message=="instruction_too_long";}
+       Check("oversized goal rejected before activation",tooLong);
        var compact=new Requested{Title="Fixture",Action="查询。",DoneWhen="显示结果。",Constraints="只读。",Tag="1234567890ABCDEF"};
        string message=compact.Prompt();
        Check("no repeated punctuation or reply marker",!message.Contains("。。")&&message.IndexOf(compact.Tag)==message.LastIndexOf(compact.Tag));
@@ -150,9 +167,16 @@ namespace SkydiveBridge {
        Check("open or collapsed panel never relaunched",!Runner.ShouldLaunch(true,false)&&!Runner.ShouldLaunch(false,true)&&!Runner.ShouldLaunch(true,true)&&Runner.ShouldLaunch(false,false));
        var h=new IntPtr(234);var other=new IntPtr(235);
        Check("background controls pinned to one host and PID",SkydiveUI.SamePanel(3,3,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,other,true)&&!SkydiveUI.SamePanel(3,4,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,h,false));
-       using(var trace=new FocusTrace(123)){
+       Check("shell handoff excludes Explorer windows and dialogs",Native.ShellClass("Shell_TrayWnd")&&
+          Native.ShellClass("Progman")&&!Native.ShellClass("CabinetWClass")&&!Native.ShellClass("#32770"));
+       Check("handoff is limited to the original panel or shell",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
+          !SkydiveUI.MayReturnFocus(false,true,false,22,22,120)&&!SkydiveUI.MayReturnFocus(true,false,false,22,22,120));
+       Check("no focus change after local input or interruption",!SkydiveUI.MayReturnFocus(true,true,false,22,23,130)&&
+          !SkydiveUI.MayReturnFocus(true,true,true,22,22,130)&&!SkydiveUI.MayReturnFocus(true,true,false,null,null,120)&&
+          !SkydiveUI.MayReturnFocus(true,true,false,22,22,451));
+       using(var trace=new FocusTrace(123,Stopwatch.StartNew())){
           var summary=trace.Report();
-          Check("trace only exports aggregate counters",summary.Count==6&&summary.ContainsKey("chat_entries")&&!summary.ContainsKey("title")&&!summary.ContainsKey("pid"));
+          Check("trace only exports timings and window groups",summary.Count==7&&summary.ContainsKey("transitions")&&summary.ContainsKey("chat_entries")&&!summary.ContainsKey("title")&&!summary.ContainsKey("pid"));
        }
        Check("current process cannot be a privileged panel",!Native.IsSkydive(Process.GetCurrentProcess().Id));
        Check("UAC default is disabled without option",!Server.PanelUac);

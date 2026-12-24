@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.9.0
+# Windows 常驻桥接 1.10.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -33,6 +33,16 @@
 `progress_state` 和 `progress_message` 描述派发、运行、核验或终态。`progress_ms` 是桥接观察到本次进度变化时距任务创建的毫秒数。支持本机历史元数据时，`native_commands` 和 `native_results` 是当前任务观察到的命令记录数和结果记录数。两类记录不一定一一对应，也不能换算成完成百分比。缺少对应表、SQLite JSON 支持或可读记录时，阶段反馈、提问和最终回执仍可用。
 
 若已知中间界面会显示哪些非敏感控件，可给 `skydive_send` 或 `skydive_run` 传 `progress_markers=["查询结果","项目详情"]`。最多 5 项，每项为不重复的完整控件文字，最多 100 个 UTF-16 代码单元。普通权限进程在匹配到运行中的任务后，约每 500 毫秒只读检查原目标窗口，命中后只返回 `seen_markers` 序号，第一项为 1。序号按观察顺序累计，控件可能原本就存在，瞬时变化或自绘控件也可能漏检。该选项不改变发送的指令，不参与完成判定。最终核验仍使用 `expected_text`。
+
+### 焦点交接与诊断
+
+Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接只在提交后 450 毫秒内尝试一次交还焦点。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
+
+- `focus_handoff` 的 `native` 表示检查时目标已在前台。`shell_return` 和 `panel_return` 表示 Windows 已接受从系统外壳或原面板返回目标的请求。`denied` 表示系统拒绝请求。其他值表示跳过或未能判断。`handoff_ms` 从提交时算起。
+- `focus_trace.transitions` 最多记录 16 次窗口类别和相对任务开始的毫秒数。每 25 毫秒采样，短暂切换可能漏记。用它核对焦点是否回到 `target`。焦点回到目标不代表已输入或点击成功。
+- `focused_editor_hint=true` 表示发送前检测到可写输入框拥有焦点，并提示 Skydive 先确认该框正是目标，再直接输入。该提示只用于符合条件的输入任务，指令空间不足时省略。控件内容不会写入提示。
+
+如收到点击失败或停止回执，先核对任务编号、目标和实际结果。不得据此自动补点或重发。
 
 ### 如何处理回执
 
@@ -83,4 +93,4 @@ python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.9.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.10.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

@@ -28,6 +28,21 @@ namespace SkydiveBridge {
        }
     }
     [DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint count,KeyInput[] input,int size);
+    [DllImport("user32.dll")]static extern IntPtr GetShellWindow();
+    internal static bool ShellClass(string name){
+       return name=="Shell_TrayWnd"||name=="Shell_SecondaryTrayWnd"||name=="Progman"||name=="WorkerW";
+    }
+    internal static bool ShellSurface(IntPtr h){
+       if(h==IntPtr.Zero||!ShellClass(Class(h)))return false;
+       IntPtr desktop=GetShellWindow();
+       return desktop!=IntPtr.Zero&&Pid(desktop)==Pid(h)&&Pid(h)>0;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { internal uint size,time; }
+    [DllImport("user32.dll")]static extern bool GetLastInputInfo(ref LastInput input);
+    internal static uint? InputStamp(){
+       var v=new LastInput{size=(uint)Marshal.SizeOf(typeof(LastInput))};
+       return GetLastInputInfo(ref v)?(uint?)v.time:null;
+    }
     internal static bool NormalKeys(){return new[]{16,17,18,91,92,1,2}.All(k=>(GetAsyncKeyState(k)&0x8000)==0);}
     internal static IntPtr Focus(){
         var gi=new GInfo();gi.size=Marshal.SizeOf(gi);
