@@ -4,11 +4,13 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.11.0
+## v1.12.0
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.11.0/skydive-mcp-1.11.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.11.0) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.12.0/skydive-mcp-1.12.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.12.0) · [Windows 使用说明](RESIDENT.md)
 
-Windows 版增加[当前任务的活动记录](RESIDENT.md#任务活动和提醒)。`skydive_result` 传 `include_timeline=true` 可回看最近 48 个进度快照。15 秒未观察到变化时会提示一次，任务继续执行。支持区分命令、结果、推理事件的计数和部分原生提示。窗口焦点异常可查[焦点交接与诊断](RESIDENT.md#焦点交接与诊断)。
+Windows 版增加[原生会话预热和执行中补充](RESIDENT.md#原生会话预热和执行中补充)。信息齐全时直接发送完整目标。需要边做边补充时，首次派发使用 `session_mode=live`，在同一任务通过 `skydive_steer` 追加信息。需要短暂提前准备时可选 `session_mode=warmup`。它立即开始真实屏幕共享并消耗用量，最多等待约 10 秒，首次补充时才发送任务内容。默认不预热原生会话。
+
+支持[当前任务的活动记录](RESIDENT.md#任务活动和提醒)。`skydive_result` 传 `include_timeline=true` 可回看最近 48 个进度快照。15 秒未观察到变化时会提示一次，任务继续执行。支持区分命令、结果、推理事件的计数和部分原生提示。窗口焦点异常可查[焦点交接与诊断](RESIDENT.md#焦点交接与诊断)。
 
 Windows 支持把同一窗口内的完整目标、输入和停止条件一次交给 Skydive。桥接在原生操作期间推送进度，支持按任务编号等待变化，也能按需观察指定界面标记。面板助手可在同一 MCP 连接内复用。macOS 沿用原有前台校验和异步调用方式。
 

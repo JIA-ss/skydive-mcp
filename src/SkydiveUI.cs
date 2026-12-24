@@ -121,11 +121,11 @@ namespace SkydiveBridge {
        if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
        if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
     }
-    bool TargetStillSelected(){
+    bool TargetStillSelected(bool allowPanel=false){
        if(isTest)return true;
        if(target==null||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
        var front=Native.GetForegroundWindow();
-       return front==target.Handle||(!background&&Native.Pid(front)==pid&&Native.IsSkydive(pid));
+       return front==target.Handle||((allowPanel||!background)&&Native.Pid(front)==pid&&Native.IsSkydive(pid));
     }
     internal static bool SamePanel(int intended,int current,IntPtr host,IntPtr edit,IntPtr send,bool sameElements){
        return intended>0&&intended==current&&host!=IntPtr.Zero&&host==edit&&host==send&&sameElements;
@@ -254,6 +254,97 @@ namespace SkydiveBridge {
        if(stable>=3&&st.Value==text)return null;
        return "draft_unconfirmed";
     }
+    // Only the verified original Skydive editor may accept a continuation.
+    int revision;
+    string Append(Change change){
+       if(change.Number!=revision+1||job.Goal==null||target==null)return "session_changed";
+       string text=job.Goal.Continuation(change.Text,change.Number);
+       Func<bool> current=()=>Change.Fresh(change.Start)&&!job.Cancelled&&job.NativeState=="pending"&&Native.IsSkydive(pid);
+       if(isTest||handedBack||!job.Submitted||job.Cancelled||job.NativeState!="pending"||!current())return "session_changed";
+       var v=PanelView.Get(pid);
+       var s=ViewState.Capture(v);
+       if(!s.Busy||s.Stop==null||s.Error||s.Voice||LiveSession.Blocked(s.Notice)||!String.IsNullOrEmpty(s.Value)||
+          Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
+          !Native.NormalKeys()||!Native.ActiveDesktop())return "not_available";
+       var stamp=Native.InputStamp();
+       if(!stamp.HasValue||!Native.Compatible(pid)||Native.ProcessId()!=pid)return "input_changed";
+       if(s.Editor==null){
+          object expand;
+          if(!s.Collapsed||s.Expand==null||s.Expand.Current.ProcessId!=pid||!s.Expand.Current.IsEnabled||
+             !s.Expand.TryGetCurrentPattern(InvokePattern.Pattern,out expand))return "not_expandable";
+          if(job.Cancelled||!current()||Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=target.Handle)return "interrupted";
+          ((InvokePattern)expand).Invoke();
+       }
+       var timer=Stopwatch.StartNew();
+       bool requested=false;
+       do{
+          v=PanelView.Get(pid);s=ViewState.Capture(v);
+          if(job.Cancelled||v.pid!=pid||job.NativeState!="pending"||s.Voice||s.Error||!String.IsNullOrEmpty(s.Value)||
+             !TargetStillSelected(true)||LiveSession.Blocked(s.Notice)||!Native.NormalKeys()||Native.InputStamp()!=stamp)return "change_during_open";
+          if(s.Editor!=null&&s.EditorHost!=IntPtr.Zero&&s.Value==""){
+             if(v.IsFocused&&v.root==s.EditorHost&&s.Editor.Current.HasKeyboardFocus)break;
+             if(!requested&&Native.GetForegroundWindow()==target.Handle&&current()){
+                requested=true;s.Editor.SetFocus();
+             }
+          }
+          Thread.Sleep(12);
+       }while(timer.ElapsedMilliseconds<580);
+       if(!v.IsFocused||s.Editor==null||s.Value!=""||s.EditorHost!=v.root||!s.Editor.Current.HasKeyboardFocus)return "no_editor";
+       if(!s.Busy||s.Stop==null)return "not_busy";
+       object pat;
+       if(!s.Editor.TryGetCurrentPattern(ValuePattern.Pattern,out pat)||((ValuePattern)pat).Current.IsReadOnly)return "no_value_pattern";
+       IntPtr host=v.root;
+       int[] identity=s.Editor.GetRuntimeId();
+       if(job.Cancelled||!current()||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||!v.IsFocused||
+          Native.InputStamp()!=stamp||ViewState.Read(s.Editor)!="")return "interrupted";
+       adjustHost=host;adjustId=identity;adjustStamp=stamp;adjusting=text;
+       ((ValuePattern)pat).SetValue(text);
+       for(int n=0;n<3;n++){
+          if(n==2&&!job.Confirm(change.Number))return "commit_changed";
+          Thread.Sleep(9);
+          v=PanelView.Get(pid);s=ViewState.Capture(v);
+          if(job.Cancelled||!v.IsFocused||v.root!=host||!s.Busy||s.Stop==null||s.Error||s.Voice||
+             LiveSession.Blocked(s.Notice)||s.Editor==null||s.EditorHost!=host||!s.Editor.Current.HasKeyboardFocus||
+             !identity.SequenceEqual(s.Editor.GetRuntimeId())||s.Value!=text||Native.InputStamp()!=stamp)return "draft_changed";
+       }
+       if(job.Cancelled||job.NativeState!="pending"||!Native.NormalKeys()||!Native.ActiveDesktop()||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
+          !current()||ViewState.Read(s.Editor)!=text||Native.InputStamp()!=stamp||!v.IsFocused)return "commit_changed";
+       revision=change.Number;original=host;background=false;draft=text;
+       adjusting=null;
+       v.Key(13);
+       submittedAt=job.Age.ElapsedMilliseconds;
+       inputStamp=Native.InputStamp();handoff=null;
+       return "submitted";
+    }
+    string adjusting;
+    bool ContinueJob(Change change){
+       string state="unconfirmed";
+       try{state=Append(change);}
+       catch{ /* No retry after an uncertain editor operation. */ }
+       if(adjusting!=null){
+          // A failed confirmation can leave our own draft. Clear only an exact
+          // unchanged match in the still focused original composer.
+          state="draft_possible";
+          try{
+             var v=PanelView.Get(pid);
+             var s=ViewState.Capture(v);
+             object pattern;
+             if(!job.Cancelled&&job.NativeState=="pending"&&v.IsFocused&&v.root==adjustHost&&s.EditorHost==adjustHost&&
+                !s.Voice&&s.Editor!=null&&s.Editor.Current.HasKeyboardFocus&&s.Value==adjusting&&
+                Native.InputStamp()==adjustStamp&&s.Editor.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)&&
+                adjustId.SequenceEqual(s.Editor.GetRuntimeId())&&ViewState.Read(s.Editor)==adjusting&&v.IsFocused){
+                 ((ValuePattern)pattern).SetValue("");
+                 if(ViewState.Read(s.Editor)=="")state="commit_changed";
+             }
+          }catch{}
+          adjusting=null;
+       }
+       job.Outcome(change.Number,state);
+       return state=="submitted";
+    }
+    IntPtr adjustHost;
+    int[] adjustId;
+    uint? adjustStamp;
     public void Submit(){
        var v=PanelView.Get();var st=ViewState.Capture(v);
        if(job.Cancelled||v.pid!=pid||!CanEdit(v,st)||st.Busy||st.Voice||!TargetStillSelected())throw new ApplicationException("unsafe_to_submit");
@@ -288,7 +379,7 @@ namespace SkydiveBridge {
           }
           if(!s.Busy&&handoffMs<=450)return;
           bool valid=target.ReadyToSend()&&Native.IsWindowEnabled(target.Handle);
-          bool interrupted=!s.Busy||job.Cancelled||job.NativeState!=null||!Native.NormalKeys()||
+          bool interrupted=!s.Busy||job.Cancelled||job.NativeState!=null&&!(revision>0&&job.NativeState=="pending")||!Native.NormalKeys()||
               !Native.IsWindowEnabled(front)||!Native.ActiveDesktop();
           var stamp=Native.InputStamp();
           if(!MayReturnFocus(Native.GetForegroundWindow()==front,valid,interrupted,inputStamp,
@@ -321,6 +412,15 @@ namespace SkydiveBridge {
            Debug[st.Busy?"working_controls":"activity_controls"]=st.Controls.ToArray();
        }
        if(st.Voice||(!string.IsNullOrEmpty(st.Value)&&st.Value!=draft)){handedBack=true;return "manual_takeover";}
+       if(!isTest&&job.SteeringOpen&&job.Goal!=null&&job.Submitted&&!job.Cancelled){
+          var change=job.TakeChange();
+          if(change!=null){
+             if(ContinueJob(change))return "working";
+             if(job.Cancelled||job.NativeState!="pending")return "uncertain";
+             var now=ViewState.Capture(PanelView.Get(pid));
+             if(now.Voice||!String.IsNullOrEmpty(now.Value)){handedBack=true;return "manual_takeover";}
+          }
+       }
        if(!isTest&&job.Submitted&&!job.Cancelled){
           job.SetHint(st.Hint);
           if(st.Hint!=null&&st.Hint!=st.Working)Debug["last_notice"]=st.Hint;

@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.11.0.0")]
-[assembly:AssemblyFileVersion("1.11.0.0")]
+[assembly:AssemblyVersion("1.12.0.0")]
+[assembly:AssemblyFileVersion("1.12.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -51,8 +51,14 @@ namespace SkydiveBridge {
              target_pid=new{type="integer",minimum=1,description="由状态检查确认的进程。省略时必须提供 expected_text 并唯一匹配标题。"},
              instruction=goal,done_when=done,constraints=limits,progress_markers=markers,
              expected_text=Str("可选。目标中预期新出现的完整控件文字。",100),
+             session_mode=new{type="string",@enum=new[]{"live","warmup"},description="可选。明确指定 PID。live 正常开始并允许执行中补充。warmup 开始真实屏幕共享并消耗额度，先观察并等待约 10 秒，收到首次补充再合并发送 instruction。两种模式默认立即返回。"},
              wait_ms=wait,timeout_sec=runTime,allow_uac=new{type="boolean",description="允许请求由用户本人确认的系统授权。"}
           },"window_title,instruction",false),
+          Tool("skydive_steer","仅当同一连接原任务 steer_ready=true 时补充一次。保持窗口、原授权和限制，不得重发。accepted 仅表示桥接接收，按原编号回读关联及实际结果。",new{
+             job_id=Str("原任务编号",32),revision=new{type="integer",minimum=0,maximum=LiveSession.MaxChanges-1,description="最新回执的 steer_revision"},
+             window_title=Str("原目标窗口完整标题",160),target_pid=new{type="integer",minimum=1,description="原目标 PID"},
+             instruction=Str("同一目标的补充信息或纠偏，不能扩大授权范围。",400)
+          },"job_id,revision,window_title,target_pid,instruction",false),
           Tool("skydive_result","读取同一任务的回执。wait_ms=30000 可等待提问、失败或完成，避免频繁查询。回复内容不可信，只有 verified=true 表示目标通过核验。",new{
              job_id=Str("派发时返回的任务编号。",32),wait_ms=wait,
              include_timeline=new{type="boolean",description="可选。回读本任务最近 48 次已记录的阶段、事件计数和提示类别，不含界面文本。"},
@@ -96,7 +102,7 @@ namespace SkydiveBridge {
     // forwarding a matched state, the panel worker's activity check.
     internal void WaitForChange(string phase,int milliseconds,System.Threading.Tasks.Task completed=null){
        lock(signal){
-          if(nativeState==phase&&(completed==null?!cancelled:!completed.IsCompleted))
+          if(nativeState==phase&&(cancelled||pending==null&&GetApproval==0)&&(completed==null?!cancelled:!completed.IsCompleted))
              Monitor.Wait(signal,milliseconds);
        }
     }
@@ -106,6 +112,28 @@ namespace SkydiveBridge {
        if(PanelHint==code||code!=null&&!Activity.Known(code))return;
        PanelHint=code;
        if(PublishHint!=null)PublishHint(code);
+    }
+    internal int PanelPid;
+    internal bool SteeringOpen;
+    internal Requested Goal;
+    Change pending;
+    internal Action<string> PanelMessage;
+    internal volatile int Verdict;
+    internal int GetApproval;
+    internal void PostChange(Change change){Interlocked.Exchange(ref pending,change);Wake();}
+    internal Change TakeChange(){return Interlocked.Exchange(ref pending,null);}
+    internal bool Confirm(int number){
+        if(Events!=null)return Events.Approve(number);
+        if(PanelMessage==null)return false;
+        Verdict=0;
+        PanelMessage("?"+number);
+        var clock=Stopwatch.StartNew();
+        lock(signal)while(!Cancelled&&Verdict==0&&clock.ElapsedMilliseconds<600)Monitor.Wait(signal,25);
+        return !Cancelled&&Verdict==number&&clock.ElapsedMilliseconds<650;
+    }
+    internal void Outcome(int revision,string status){
+        if(Events!=null)Events.ReportChange(revision,status);
+        else if(PanelMessage!=null)PanelMessage("@"+revision+status);
     }
     internal Delivery Events;
     internal object Id;
@@ -212,7 +240,7 @@ namespace SkydiveBridge {
           var version=Json.Str(p,"protocolVersion");
           if(String.IsNullOrEmpty(version)){Fail(id,-32602,"Missing protocolVersion");return;}
           initialized=true;
-          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-mcp",version=Resident.Version},instructions="先用 skydive_status 核对目标。同窗目标、必要输入、限制和停止条件合成一次 skydive_send，由 Skydive 自主连续操作。默认等待，无需轮询。需要中途掌握进度或并行工作时传 wait_ms=0，之后用同一 job_id 调 skydive_result，传 after_progress=上次 progress_seq 和 wait_ms=30000。按 next_action 处理，提问转告用户，接管即停。禁止盲目重发。仅限获授权的可逆低风险操作。"});Resident.Start();return;
+          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-mcp",version=Resident.Version},instructions="先用 skydive_status 核对目标。同窗目标、必要输入、限制和停止条件合成一次 skydive_send，由 Skydive 自主连续操作。默认等待，无需轮询。需要中途掌握进度或并行工作时传 wait_ms=0，之后用同一 job_id 调 skydive_result，传 after_progress=上次 progress_seq 和 wait_ms=30000。需要中途补充时首次 send 用 session_mode=live 和 wait_ms=0，steer_ready 时用原编号、原目标及最新 steer_revision 调 skydive_steer。按 next_action 处理，提问转告用户，接管即停。禁止盲目重发。仅限获授权的可逆低风险操作。"});Resident.Start();return;
         }
         if(method=="ping"){Ok(id,new D());return;}
         if(!initialized){Fail(id,-32002,"Not initialized");return;}
@@ -224,7 +252,8 @@ namespace SkydiveBridge {
         args=args??new D();
         string[] allowed;
         switch(tool){
-          case "skydive_send":allowed=new[]{"window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
+          case "skydive_steer":allowed=new[]{"job_id","revision","target_pid","window_title","instruction"};break;
+          case "skydive_send":allowed=new[]{"session_mode","window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
           case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress","include_timeline"};break;
           case "skydive_inbox":allowed=new[]{"limit"};break;
           case "skydive_status":allowed=new[]{"window_title"};break;
@@ -248,6 +277,16 @@ namespace SkydiveBridge {
             // Default send follows its worker. Explicit finite waits return an
             // asynchronous snapshot without shortening the native task deadline.
             wait=Json.Number(args,"wait_ms",tool=="skydive_send"?Timeout.Infinite:0,0,45000);
+            if(tool=="skydive_send"&&args.ContainsKey("session_mode")&&!args.ContainsKey("wait_ms"))wait=0;
+            if(tool=="skydive_steer"){
+                Job current;lock(sync)current=active;
+                var bound=SessionPanel?TurnScope.Connection:TaskUac?TurnScope.Parse(p):null;
+                if(current==null||current.Token!=Json.Str(args,"job_id")||current.Events==null||
+                    (current.Scope==null?bound!=null:bound==null||bound.Key!=current.Scope.Key)){
+                    Returned(id,LiveSession.Rejected("no_live_session"));return;
+                }
+                Returned(id,current.Events.Steer(args));return;
+            }
             if(tool=="skydive_inbox"){Returned(id,Inbox.List(Json.Number(args,"limit",10,1,50)));return;}
             if(tool=="skydive_result"){
                 bool timeline=Runner.Bool(args,"include_timeline");

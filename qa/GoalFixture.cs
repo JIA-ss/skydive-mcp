@@ -18,6 +18,7 @@ namespace SkydiveBridge {
         if(tool!="skydive_run"&&tool!="skydive_send")return job.Reply("unsupported_fixture");
         var q=Requested.Parse(tool,args);
         var ep=new GoalFixture(job,q);
+        job.PanelPid=1;
         job.Events.Arm(q,text=>File.Exists("visible.txt")&&File.ReadAllText("visible.txt")==text);
         return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
     }
@@ -29,7 +30,16 @@ namespace SkydiveBridge {
     }
     public string Activity(){
         if(stopped)return "idle";
-        if(goal.Action=="cancellable")return "working";
+        if(goal.Mode!=null&&job.SteeringOpen){
+            var change=job.TakeChange();
+            if(change!=null&&job.Confirm(change.Number)){
+                var message=new{prompt=goal.Continuation(change.Text,change.Number),tag=goal.Tag};
+                File.AppendAllText("changes.jsonl",Json.Make(message)+"\n",new UTF8Encoding(false));
+                job.Outcome(change.Number,"submitted");
+            }
+            return job.NativeState=="result"?"idle":"working";
+        }
+        if(goal.Mode!=null||goal.Action=="cancellable")return "working";
         if(goal.Action=="short")return "idle";
         ticks++;
         // Pause for several seconds, then resume. An early marker alone is insufficient.

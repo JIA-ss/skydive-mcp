@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.11.0"
+    assert init["serverInfo"]["version"] == "1.12.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -72,9 +72,9 @@ def exercise(p, db, tmp):
             time.sleep(.02)
         raise AssertionError("missing submission")
 
-    def publish(i, task, state, title="", reason=None):
+    def publish(i, task, state, title="", reason=None, hidden=False):
         row = dict(id=i, request=task["prompt"], submission_id=task.setdefault("sid", str(uuid.uuid4())),
-                   title=title+" "+task["tag"], created=1000.5, source="typed", state=state, reason=reason)
+                   title=title+" "+task["tag"], created=1000.5, source="typed", state=state, reason=reason, hidden=hidden)
         db.execute("INSERT OR REPLACE INTO tasks(id,record) VALUES(?,?)",
                    (i, json.dumps(row, ensure_ascii=False).encode()))
         db.commit()
@@ -278,6 +278,117 @@ def exercise(p, db, tmp):
     assert refused["state"] == "instruction_too_long" and not refused["submitted"]
     assert len(log.read_bytes().splitlines()) == 7
     print("PASS finite wait preserves native timeout, late reply cannot upgrade a timed-out goal")
+
+    assert set(schema["skydive_send"]["properties"]["session_mode"]["enum"]) == {"warmup", "live"}
+    assert "session_mode" not in schema["skydive_run"]["properties"]
+    assert set(schema["skydive_steer"]["required"]) == {"job_id", "revision", "target_pid", "window_title", "instruction"}
+    c.call(199, "send", session_mode="live", instruction="unsupported schema", **base)
+    unavailable = c.tool(199)
+    c.call(198, "result", job_id=unavailable["job_id"], wait_ms=5000)
+    assert c.tool(198)["state"] == "session_unavailable" and len(log.read_bytes().splitlines()) == 7
+    if "native_commands" not in live:
+        return
+    db.executescript("CREATE TABLE history_items(kind TEXT,created REAL,record BLOB);"
+                     "CREATE TABLE history_session(singleton INTEGER, number INTEGER, confirmed INTEGER,id TEXT,writer_pid INTEGER);"
+                     "INSERT INTO history_session VALUES(1,222,1,'fixture',1);"
+                     "CREATE TABLE pending(sequence INTEGER);")
+    def link(i, task):
+        activity("user_text", [i], raw=json.dumps(dict(task_ids=[i], text=task["prompt"])).encode())
+        db.commit()
+
+    def watch(task, condition, timeout=5):
+        end = time.monotonic() + timeout
+        cursor = -1
+        while time.monotonic() < end:
+            options = {} if cursor < 0 else dict(after_progress=cursor, wait_ms=1000)
+            c.call(201, "result", job_id=task["id"], include_timeline=True, **options)
+            result = c.tool(201)
+            if condition(result):
+                return result
+            assert not result["finished"], result
+            cursor = result["progress_seq"]
+        raise AssertionError(result)
+
+    def start(index, i, mode):
+        c.call(200, "send", session_mode=mode, instruction="inspect-row", expected_text="Marker", **base)
+        ack = c.tool(200)
+        task = submitted(index)
+        assert ack["job_id"] == task["id"] and ack["next_action"] == "wait_for_event"
+        assert ("inspect-row" in task["prompt"]) == (mode == "live")
+        link(i, task)
+        publish(i, task, "active")
+        ready = watch(task, lambda x: x.get("steer_ready"))
+        assert ready["steer_revision"] == 0 and ready["session_ready_ms"] >= 0
+        return task
+
+    def steer(task, **opts):
+        args = dict(job_id=task["id"], revision=0, target_pid=1, window_title="Fixture", instruction="private-supplement")
+        args.update(opts)
+        c.call(202, "steer", **args)
+        return c.tool(202)
+
+    first_live = start(8, 8, "warmup")
+    for opts, error in [({"job_id": "0"*32}, "no_live_session"), ({"target_pid": 2}, "target_changed"),
+                        ({"window_title": "different"}, "target_changed"), ({"revision": 1}, "stale_revision"),
+                        ({"instruction": "password"}, "sensitive_or_high_risk_request"),
+                        ({"instruction": "x"*401}, "invalid_text")]:
+        refused = steer(first_live, **opts)
+        assert refused["state"] == error and not refused["steer_accepted"], refused
+    db.execute("INSERT INTO pending VALUES(1)")
+    db.commit()
+    assert steer(first_live)["state"] == "session_not_ready"
+    db.execute("DELETE FROM pending")
+    db.commit()
+    watch(first_live, lambda x: x.get("steer_ready"))
+    assert steer(first_live)["steer_accepted"]
+    assert steer(first_live)["state"] == "stale_revision"
+    changes = tmp / "changes.jsonl"
+    watch(first_live, lambda x: x.get("steer_state") == "submitted")
+    child = json.loads(changes.read_bytes())
+    assert all(x in child["prompt"] for x in ["inspect-row", "private-supplement", "只读", "看见标记", first_live["tag"]])
+    link(9, child)
+    publish(9, child, "queued")
+    time.sleep(.3)
+    c.call(203, "result", job_id=first_live["id"])
+    assert c.tool(203)["steer_state"] == "submitted"
+    link(8, child)
+    linked = watch(first_live, lambda x: x.get("steer_state") == "linked")
+    assert not linked["steer_ready"] and linked["steer_linked_ms"] >= linked["session_ready_ms"]
+    publish(9, child, "done", hidden=True)
+    merged = watch(first_live, lambda x: x.get("steer_ready"))
+    assert merged["steer_revision"] == 1 and merged["steer_state"] == "merged" and not merged["verified"]
+    assert steer(first_live, revision=1)["state"] == "duplicate_instruction"
+    assert steer(first_live, revision=1, instruction="second-update")["steer_accepted"]
+    watch(first_live, lambda x: x.get("steer_state") == "submitted")
+    child2 = json.loads(changes.read_bytes().splitlines()[1])
+    assert "inspect-row" not in child2["prompt"] and "second-update" in child2["prompt"]
+    link(8, child2)
+    publish(10, child2, "done", hidden=True)
+    watch(first_live, lambda x: x.get("steer_ready") and x["steer_revision"] == 2)
+    publish(8, first_live, "done", "OK found")
+    finished = watch(first_live, lambda x: x["finished"])
+    assert finished["verified"] and not finished["steer_ready"] and finished["next_action"] == "done"
+    assert all(x not in str([finished,c.progress]) for x in ("private-supplement", "inspect-row", "second-update"))
+    assert not steer(first_live, revision=2)["steer_accepted"]
+    print("PASS on-demand session, single-use revisions, exact parent, two merged changes, original proof and privacy")
+
+    other = start(9, 11, "live")
+    assert steer(other)["steer_accepted"]
+    watch(other, lambda x: x.get("steer_state") == "submitted")
+    db.execute("UPDATE history_session SET number=223")
+    db.commit()
+    watch(other, lambda x: x.get("steer_state") == "unconfirmed")
+    publish(11, other, "done", "OK found")
+    ended = watch(other, lambda x: x["finished"])
+    assert not ended["verified"] and not ended["retry_safe"] and ended["next_action"] != "done"
+    print("PASS changed session cannot be steered or verified by an unrelated result")
+
+    idle = start(10, 12, "warmup")
+    expired = watch(idle, lambda x: x["finished"], timeout=15)
+    assert expired["warmup_expired"] and not expired["verified"] and expired["confirmed_stopped"]
+    assert not expired["steer_ready"] and not steer(idle)["steer_accepted"]
+    assert len(changes.read_bytes().splitlines()) == 3 and len(log.read_bytes().splitlines()) == 10
+    print("PASS unused warmup expires and never sends the goal")
 
 
 def run():

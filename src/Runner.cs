@@ -118,6 +118,7 @@ namespace SkydiveBridge {
        if(id==0&&!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
        var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
+       job.PanelPid=id;
        bool checkEntry=!q.Demo&&job.Events!=null&&q.CanIncludeEntryHint();
        long armed=0;
        if(id==0&&!q.Demo)return job.Reply("skydive_not_running");
@@ -157,7 +158,7 @@ namespace SkydiveBridge {
                  Thread.Sleep(clock.ElapsedMilliseconds<600?25:100);
              }
           }
-          if(launch)id=Native.ProcessId();
+          if(launch){id=Native.ProcessId();job.PanelPid=id;}
           if(id==0||!Native.IsSkydive(id))return job.Reply("skydive_not_running");
           if(!Native.HasUIAccess(id))return job.Reply("uiaccess_missing");
           if(job.Cancelled)return job.Reply("cancelled_before_send");
@@ -301,6 +302,7 @@ namespace SkydiveBridge {
           payload["target_pid"]=q.Pid;payload["window_title"]=q.Title;
           payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
           payload["draft_only"]=q.DraftOnly;
+          if(q.Mode!=null)payload["session_mode"]=q.Mode;
           if(q.FocusedEntry)payload["entry_hint"]=true;
           if(!String.IsNullOrEmpty(q.DoneWhen))payload["done_when"]=q.DoneWhen;
           if(!String.IsNullOrEmpty(q.Constraints))payload["constraints"]=q.Constraints;
@@ -331,7 +333,14 @@ namespace SkydiveBridge {
     internal static async System.Threading.Tasks.Task<string> ReadOutcome(StreamReader input,Job job){
         for(;;){
             string line=await input.ReadLineAsync().ConfigureAwait(false);
-            if(String.IsNullOrEmpty(line)||line[0]!='!')return line;
+            if(String.IsNullOrEmpty(line))return line;
+            if(line[0]=='?'&&job.Goal!=null&&line.Length==2&&line[1]>='1'&&line[1]<='8'){
+                Interlocked.Exchange(ref job.GetApproval,line[1]-'0');job.Wake();continue;
+            }
+            if(line[0]=='@'&&job.Goal!=null&&line.Length>2&&line.Length<40&&line[1]>='1'&&line[1]<='8'){
+                job.Events.ReportChange(line[1]-'0',line.Substring(2));continue;
+            }
+            if(line[0]!='!')return line;
             string code=line.Substring(1);
             if(code.Length>0&&!Activity.Known(code))return null;
             job.SetHint(code.Length==0?null:code);
@@ -361,6 +370,12 @@ namespace SkydiveBridge {
                     bool yes=!cancel&&(q.Demo?demo.Accepted&&demo.Clicks==1:
                         (phase==null||phase=="result"||phase=="unverified")&&target.Contains());
                     rw.WriteLine(Heartbeat(cancel,yes,phase));
+                    if(!cancel&&q.Mode!=null){
+                        int n=Interlocked.Exchange(ref job.GetApproval,0);
+                        if(n>0)rw.WriteLine("="+(job.Events.Approve(n)?n:-1));
+                        var change=job.TakeChange();
+                        if(change!=null)rw.WriteLine(change.Frame());
+                    }
                  }
                  catch(IOException){break;}
                }
@@ -402,9 +417,16 @@ namespace SkydiveBridge {
                using(var receipt=new ManualResetEvent(false)){
                   var listen=new Thread(new ThreadStart(delegate{
                     try{string line;while((line=reader.ReadLine())!=null){
+                       if(q.Mode!=null&&line.StartsWith("+",StringComparison.Ordinal)){
+                           j.PostChange(Change.Parse(line));continue;
+                       }
+                       if(q.Mode!=null&&line.StartsWith("=",StringComparison.Ordinal)){
+                           j.Verdict=Int32.Parse(line.Substring(1));j.Wake();continue;
+                       }
                        if(!ApplyHeartbeat(line,j,receipt))break;
                     }}catch{}j.Cancelled=true;
                   }));listen.IsBackground=true;listen.Start();
+                  if(q.Mode!=null){j.Goal=q;j.PanelMessage=line=>writer.WriteLine(line);}
                   if(!q.Demo)j.PublishHint=hint=>writer.WriteLine("!"+hint);
                   var ui=new SkydiveUI(j,q.Demo,target);
                   D r=Workflow.Execute(j,q,ui,()=>!callingProcess.HasExited&&target.Valid(),()=>receipt.WaitOne(0));

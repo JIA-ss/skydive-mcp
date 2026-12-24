@@ -118,6 +118,19 @@ namespace SkydiveBridge {
        var payload=Assistant.Payload(goal);
        var parsed=Requested.Parse("skydive_run",payload);parsed.Tag=Json.Str(payload,"tag");
        Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
+       var warm=Requested.Parse("skydive_send",new D(fields){{"session_mode","warmup"}});
+       warm.Tag=goal.Tag;
+       var warmPayload=Assistant.Payload(warm);
+       var helperWarm=Requested.Parse("skydive_run",warmPayload);helperWarm.Tag=Json.Str(warmPayload,"tag");
+       string continuation=warm.Continuation("具体范围",1);
+       Check("hold executable goal until first supplement",!warm.Prompt().Contains(warm.Action)&&!warm.Prompt().Contains(warm.DoneWhen)&&
+          continuation.Contains(warm.Action)&&continuation.Contains(warm.Constraints)&&continuation.Contains(warm.DoneWhen)&&
+          !warm.Continuation("再看一项",2).Contains(warm.Action)&&!warm.CanIncludeEntryHint());
+       Check("helper preserves continuation and scope",warm.Prompt()==helperWarm.Prompt()&&continuation==helperWarm.Continuation("具体范围",1));
+       var frame=new Change{Number=1,Text="具体范围",Start=System.Diagnostics.Stopwatch.GetTimestamp()};
+       var copy=Change.Parse(frame.Frame());
+       Check("single bounded message",copy.Number==1&&copy.Text==frame.Text&&copy.Start==frame.Start&&!Change.Fresh(0)&&
+          !Change.Fresh(frame.Start-System.Diagnostics.Stopwatch.Frequency*4));
        var inputGoal=new Requested{Title="Fixture",Pid=1,Action="在名称框填入样例，点击一次验证。",Timeout=30,Tag="0123456789ABCDEF"};
        Check("eligible typing task gets conditional focus context",inputGoal.CanIncludeEntryHint()&&!inputGoal.Prompt().Contains("直接键入"));
        inputGoal.FocusedEntry=true;

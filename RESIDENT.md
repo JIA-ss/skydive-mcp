@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.11.0
+# Windows 常驻桥接 1.12.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -22,6 +22,36 @@
 4. 需要中途获得进度或并行做其他工作时用 `wait_ms=0` 立即拿编号，之后只查同一 `job_id`。用 `skydive_result(job_id, wait_ms=30000)` 等待事件，省略等待参数则读快照。显式等待范围为 0 到 45000 毫秒，不改变任务时限。用 `skydive_stop` 请求取消本连接的活动任务，再核实结果。工具调用中断时先查 `skydive_inbox` 和原任务，不重复派发。
 
 例如，在已核对的练习窗口内查找项目，可以把 `instruction` 写成“查找 A12 并查看详情”，`constraints` 写成“只读，不修改任何字段”，`done_when` 写成“详情页显示 A12 后停在该页”。Skydive 自行判断中间步骤。若预先知道目标窗口会新出现的完整控件文字，可另传 `expected_text` 做独立核验。
+
+### 原生会话预热和执行中补充
+
+仅适用于 Windows。先看 `skydive_status` 的 `session_modes` 和工具列表。已有完整目标时沿用普通派发。仅在已确认目标窗口、允许屏幕共享且确实需要补充时选下面的模式。两者都必须显式传入原窗口标题和 PID，省略等待参数会立即返回任务编号。
+
+- `session_mode=live` 立即执行完整目标。适合任务已经可以开始，后续可能需要补充信息的情况。Skydive 可能在补充前完成。
+- `session_mode=warmup` 启动一次真实原生文字任务，只发送指定窗口的观察和等待请求。桥接暂存目标及限制，收到第一次补充才将两者合在一起提交。原生可能提前结束。确认原任务后约 10 秒内没有补充，桥接会关闭补充入口，并在仍能核对会话归属且可安全停止时请求取消。查看 `warmup_expired`、`confirmed_stopped` 和最终回执。会话建立和清理另计，任务总时限不延长。预热会共享屏幕、占用前台、消耗用量，不打开麦克风。常驻选项 `--warm-once` 只启动应用，不自动创建这类会话。
+
+例如，练习窗口中查找哪一行还在由调用方本地确定，可先预热。下列伪代码假设已验证唯一目标和操作授权。
+
+```python
+r = skydive_send(window_title=title, target_pid=pid, instruction="只查看指定行的详情",
+                 constraints="只读", session_mode="warmup", wait_ms=0)
+job = r["job_id"]
+sent = False
+while r["next_action"] == "wait_for_event":
+    if r.get("steer_ready") and not sent:
+        sent = True
+        ack = skydive_steer(job_id=job, window_title=title, target_pid=pid,
+                             revision=r["steer_revision"], instruction="查看 A12 行，找到后停止")
+        if not ack.get("steer_accepted"):
+            break  # 检查拒绝原因和原任务，禁止重发
+    r = skydive_result(job_id=job, after_progress=r["progress_seq"], wait_ms=30000)
+```
+
+始终遵守原任务的 `next_action`。保留同一 MCP 连接及授权范围。仅在最新回执 `steer_ready=true` 时使用返回的 `steer_revision`，单条补充上限 400 个 UTF-16 代码单元，合并后仍须满足 1024 上限。每次只允许一条在途补充，每任务最多 8 条。不能用它更换窗口、扩大授权、抢回接管、回答已结束的提问或恢复断开的会话。失败或状态不明时只查原编号，切勿自动重发。
+
+`steer_state` 依次可出现 `ready`、`accepted`（桥接接收）、`submitted`（面板提交）、`linked`（精确匹配原任务的输入记录）、`merged`（原生合并了补充）。快照可能跳过中间阶段。`unconfirmed` 表示无法确认，检查 `steer_error` 和任务回执。合并也不能证明模型遵循了指令。仍须核验目标，用紧急停止处理需要立刻中断的情况。补充通过原生文字面板提交，可能短暂切换焦点和排队。只读进度回传不操作面板。
+
+`session_ready_ms` 和最近一次 `steer_linked_ms` 都相对于桥接接收最初任务的时间。两者之差包含调用方等待。它们不测量第一次键鼠操作。历史时间线中的就绪状态只供诊断。
 
 ### 不中断操作的进度反馈
 
@@ -105,4 +135,4 @@ python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.11.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.12.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

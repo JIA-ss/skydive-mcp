@@ -62,6 +62,36 @@ internal sealed class TaskStore : IDisposable {
                 throw new IOException("未识别的任务字段。");
         } catch { Dispose(); throw; }
     }
+    internal void CheckSessionSchema(){
+        Scalar("SELECT count(*) FROM history_session WHERE singleton=1 AND confirmed=1 AND id IS NOT NULL AND writer_pid>0 AND number>0");
+        IdleQueue();
+        Scalar("SELECT count(*) FROM history_items WHERE 0 AND kind='user_text' AND created>0 AND json_array_length(CAST(record AS TEXT),'$.task_ids')=1");
+    }
+    internal void Snapshot(){Execute("BEGIN");}
+    internal long Session(int writer){
+        if(writer<=0)return 0;
+        return Scalar("SELECT coalesce((SELECT number FROM history_session WHERE singleton=1 AND confirmed=1 AND id IS NOT NULL AND writer_pid="+writer.ToString(System.Globalization.CultureInfo.InvariantCulture)+"),0)");
+    }
+    internal bool IdleQueue(){return Scalar("SELECT NOT EXISTS(SELECT 1 FROM pending)")==1;}
+    // Exact text and a single task association are both required. The original
+    // title marker is also present on the supplemental task and is insufficient.
+    internal bool Linked(TaskRow row,string text){
+        if(row.id<=0||!(row.created>0)||String.IsNullOrEmpty(text))return false;
+        IntPtr stmt=Prepare(@"SELECT count(*) FROM history_items WHERE kind='user_text' AND created>=?1
+              AND CASE WHEN length(record)<=1048576 AND json_valid(CAST(record AS TEXT))
+                  THEN json_extract(CAST(record AS TEXT),'$.text')=?2
+                   AND json_array_length(CAST(record AS TEXT),'$.task_ids')=1
+                   AND json_type(CAST(record AS TEXT),'$.task_ids[0]')='integer'
+                   AND json_extract(CAST(record AS TEXT),'$.task_ids[0]')=?3
+                  ELSE 0 END");
+        try{
+            Check(sqlite3_bind_double(stmt,1,row.created));
+            byte[] value=Utf8.GetBytes(text);
+            Check(sqlite3_bind_text(stmt,2,value,value.Length,new IntPtr(-1)));
+            Check(sqlite3_bind_int64(stmt,3,row.id));
+            return sqlite3_step(stmt)==100&&sqlite3_column_int64(stmt,0)==1;
+        }finally{sqlite3_finalize(stmt);}
+    }
     internal long HighWater() { return Scalar("SELECT IFNULL(MAX(id),0) FROM tasks"); }
     static void Check(int rc) { if(rc!=0) throw new IOException("只读任务库操作失败，SQLite "+rc); }
     IntPtr Prepare(string sql) {
@@ -166,4 +196,5 @@ internal sealed class TaskRow {
     public string state { get;set; }
     public string source { get;set; }
     public string reason { get;set; }
+    public bool hidden { get;set; }
 }
