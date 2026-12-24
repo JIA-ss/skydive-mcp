@@ -118,6 +118,33 @@ namespace SkydiveBridge {
        var payload=Assistant.Payload(goal);
        var parsed=Requested.Parse("skydive_run",payload);parsed.Tag=Json.Str(payload,"tag");
        Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
+       var host=new D{{"threadId","here"},{"latestRunId","original"},{"activeRunId","original"},{"status","running"},
+                        {"pendingRequestCount",0},{"archived",false},{"settled",false},{"snoozed",false}};
+       Check("no wake during active run",Wake.Decide(host,"here","original")=="wait");
+       host["activeRunId"]=null;host["status"]="completed";
+       Check("wake only completed origin",Wake.Decide(host,"here","original")=="send"&&Wake.Decide(host,"other","original")=="skip"&&Wake.Decide(host,"here","changed")=="skip");
+       string tempWake=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"wake-"+Guid.NewGuid().ToString("N"));
+       System.IO.Directory.CreateDirectory(tempWake);
+       string wakeID=Guid.NewGuid().ToString("N");
+       int sends=0;
+       try{
+           Action<string> send=msg=>{if(msg.Contains(wakeID))sends++;};
+           Check("one wake, no duplicate",Wake.Deliver(wakeID,tempWake,"here","original",()=>host,send)&&
+             !Wake.Deliver(wakeID,tempWake,"here","original",()=>host,send)&&sends==1);
+       }finally{System.IO.File.Delete(System.IO.Path.Combine(tempWake,wakeID+".wake"));System.IO.Directory.Delete(tempWake);}
+       host["pendingRequestCount"]=1;
+       Check("wake never answers pending request",Wake.Decide(host,"here","original")=="skip");
+       Check("no consent continuation",!Sessions.SafeQuestion("请允许权限")&&!Sessions.SafeQuestion("confirm permission?")&&Sessions.SafeQuestion("哪一行？"));
+       var xml="<plist><dict><key>skydive.modelSpeed</key><string>fastest</string><key>skydive.cursorSpeed</key><string>fast</string>"+
+           "<key>skydive.reasoning</key><string>untrusted</string><key>other</key><string>private</string></dict></plist>";
+       var prefs=Preferences.Parse(new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml)));
+       Check("only named preference values",prefs.Count==3&&Json.Str(prefs,"action_speed")=="fast"&&Json.Str(prefs,"reasoning")=="unknown"&&
+             Json.Str(prefs,"model_speed")=="fastest"&&!Json.Make(prefs).Contains("private"));
+       var controlGoal=Requested.Parse("skydive_send",new D{{"target_pid",2},{"window_title","Fixture"},{"instruction","inspect"},
+           {"expected_control",new D{{"name","private control"},{"state","checked"}}}});
+       Check("control conditions stay in parent",controlGoal.ControlState=="checked"&&!Json.Make(Assistant.Payload(controlGoal)).Contains("private control"));
+       var multi=Requested.Parse("skydive_send",new D{{"target_pid",2},{"window_title","Fixture"},{"instruction","inspect"},{"expected_texts",new[]{"first","second"}}});
+       Check("verification stays in parent",multi.ExpectedTexts.Length==2&&!Json.Make(Assistant.Payload(multi)).Contains("first"));
        var warm=Requested.Parse("skydive_send",new D(fields){{"session_mode","warmup"}});
        warm.Tag=goal.Tag;
        var warmPayload=Assistant.Payload(warm);

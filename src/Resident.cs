@@ -31,7 +31,7 @@ namespace SkydiveBridge {
     }
  }
  internal static class Resident {
-    internal const string Version="1.12.0";
+    internal const string Version="1.13.0";
     internal static bool Notify,Warm;
     static volatile string startup="disabled";
     // A session-local marker lives until the last eager MCP connection exits.

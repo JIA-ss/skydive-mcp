@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.12.0"
+    assert init["serverInfo"]["version"] == "1.13.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -397,6 +397,83 @@ def exercise(p, db, tmp):
     assert not expired["steer_ready"] and not steer(idle)["steer_accepted"]
     assert len(changes.read_bytes().splitlines()) == 3 and len(log.read_bytes().splitlines()) == 10
     print("PASS unused warmup expires and never sends the goal")
+
+    active = start(11, 13, "live")
+    publish(13, active, "active", "ASK Which row?")
+    question = watch(active, lambda x: x.get("question_pending"))
+    assert question["next_action"] == "ask_user" and question["reply_text"] == "Which row?"
+    assert not question["finished"] and question["steer_ready"]
+    assert steer(active)["state"] == "question_changed"
+    assert steer(active, question_id="0"*32)["state"] == "question_changed"
+    assert steer(active, question_id=question["question_id"],instruction="row 5")["steer_accepted"]
+    watch(active, lambda x: x.get("steer_state") == "submitted")
+    update = json.loads(changes.read_bytes().splitlines()[3])
+    assert "row 5" in update["prompt"]
+    link(13, update)
+    publish(14, update, "done", hidden=True)
+    merged = watch(active, lambda x: x.get("steer_state") == "merged")
+    assert not merged.get("question_pending") and not merged.get("reply_text")
+    publish(13, active, "done", "OK done")
+    assert watch(active,lambda x:x["finished"])["verified"]
+    print("PASS active questions need exact tokens and answer in the existing session")
+
+    c.call(207,"send",instruction="do first action", **base)
+    question = submitted(12)
+    publish(15, question, "done", "ASK Which section?")
+    assert c.tool(207)["next_action"] == "ask_user"
+    done = watch(question,lambda x:x["finished"])
+    assert done["can_continue_question"]
+    origin=dict(target_pid=1,window_title="Fixture")
+    c.call(208,"send",answer_to=question["id"],instruction="inspect section B only",
+           expected_text="Marker", task_note="section B", **origin)
+    answer = submitted(13)
+    assert "do first action" not in answer["prompt"] and "只读" in answer["prompt"]
+    assert "inspect section B only" in answer["prompt"]
+    publish(16,answer,"active")
+    watch(answer,lambda x:x["reply_state"]=="pending")
+    publish(16,answer,"done","OK B")
+    done = c.tool(208)
+    assert done["verified"] and done["answer_to"] == question["id"] and done["has_task_note"]
+    c.call(209,"notes",job_id=answer["id"])
+    assert c.tool(209)["task_note"]=="section B"
+    c.call(210,"send",window_title="Second",target_pid=2,context_job_id=answer["id"],instruction="inspect",
+           expected_text="Marker")
+    carried = submitted(14)
+    assert "section B" in carried["prompt"] and "do first action" not in carried["prompt"]
+    publish(17,carried,"done","OK passed")
+    assert c.tool(210)["context_job_id"]==answer["id"]
+    c.call(211,"send",window_title="Second",target_pid=2,context_job_id=answer["id"],instruction="inspect")
+    assert c.tool(211)["state"]=="continuation_unavailable"
+    print("PASS closed question links a fresh goal without replay, explicit note handoff is single use")
+
+    steps=[dict(origin,instruction="one",task_note="approved reference",expected_text="Marker"),
+           dict(target_pid=2,window_title="Second",instruction="two",expected_text="Marker")]
+    c.call(212,"chain",steps=[steps[0],dict(steps[1],expected_texts=["a","b"])])
+    assert c.tool(212)["state"]=="invalid_expected_texts"
+    c.call(213,"chain",steps=steps)
+    for index in range(2):
+        item=submitted(15+index)
+        assert ("approved reference" in item["prompt"]) == bool(index)
+        assert item["prompt"].startswith("仅操作窗口「"+["Fixture","Second"][index]+"」")
+        publish(18+index,item,"active")
+        time.sleep(.35)
+        publish(18+index,item,"done","OK verified")
+    result=c.tool(213)
+    assert result["verified"] and len(result["steps"])==2
+    c.call(214,"chain",steps=steps)
+    item=submitted(17)
+    publish(20,item,"done","OK stopped","user_takeover")
+    halted=c.tool(214)
+    assert not halted["verified"] and halted["next_action"]=="stop" and len(halted["steps"])==1
+    assert len(log.read_bytes().splitlines())==17
+    print("PASS preflight rejects invalid step before dispatch, two ordered windows, no continuation after takeover")
+
+    c.call(215,"send",instruction="show this field",guide_mode="point",**origin)
+    item=submitted(18)
+    assert "指示箭头" in item["prompt"] and "禁止操作目标程序" in item["prompt"]
+    publish(21,item,"done","OK shown")
+    assert not c.tool(215)["verified"]
+    print("PASS native guidance never turns its own report into proof")
 
 
 def run():

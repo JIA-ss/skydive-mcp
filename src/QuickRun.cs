@@ -13,6 +13,10 @@ namespace SkydiveBridge {
        target=null;
        var reply=Runner.Status(busy);
        reply["bridge_version"]=Resident.Version;
+       reply["wake_t3_available"]=new Wake().Available;
+       reply["chain_limit"]=4;
+       reply["context_supported"]=true;
+       reply["annotation_supported"]=true;
        Resident.Describe(reply);
        if(title!=null)target=FindTarget(reply,title);
        reply["task_uac_enabled"]=Server.TaskUac;reply["no_uac"]=Server.NoUac;

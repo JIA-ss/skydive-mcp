@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.12.0
+# Windows 常驻桥接 1.13.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -22,6 +22,43 @@
 4. 需要中途获得进度或并行做其他工作时用 `wait_ms=0` 立即拿编号，之后只查同一 `job_id`。用 `skydive_result(job_id, wait_ms=30000)` 等待事件，省略等待参数则读快照。显式等待范围为 0 到 45000 毫秒，不改变任务时限。用 `skydive_stop` 请求取消本连接的活动任务，再核实结果。工具调用中断时先查 `skydive_inbox` 和原任务，不重复派发。
 
 例如，在已核对的练习窗口内查找项目，可以把 `instruction` 写成“查找 A12 并查看详情”，`constraints` 写成“只读，不修改任何字段”，`done_when` 写成“详情页显示 A12 后停在该页”。Skydive 自行判断中间步骤。若预先知道目标窗口会新出现的完整控件文字，可另传 `expected_text` 做独立核验。
+
+### 多窗口任务和交接
+
+先用 `skydive_status` 分别确认每个窗口完整标题和 PID。适合窗口均已打开、目标明确且每步都有可验证结果的任务。单次 `skydive_chain` 接收 `steps` 数组，按顺序执行 2 至 4 步。每一步都要有 `window_title`、`target_pid`、`instruction` 和预期控件文字或状态，可选 `constraints`、`done_when`、`task_note` 和 `timeout_sec`。不支持未打开的窗口或在执行中扩大目标范围。
+
+```python
+r = skydive_chain(steps=[
+    dict(window_title=title_a, target_pid=pid_a, instruction="打开 A12 详情，不修改",
+         expected_texts=["A12", "详情"], task_note="核对对象为 A12"),
+    dict(window_title=title_b, target_pid=pid_b, instruction="在索引中查找上一步指定的对象，不修改",
+         expected_text="A12")
+])
+```
+
+桥接先检查全部窗口，再依次对照原窗口句柄、进程及标题。每步都创建独立编号。仅在前一步已收到原生成功回执、独立核验通过时才执行下一步。中途有问题、用户接管或无法验证时，检查 `steps` 和最后一个 `job_id`，禁止重跑整个序列。所有步骤共用桌面锁，客户端应允许整段执行时间。
+
+- `skydive_verify` 用已确认的窗口和 PID 只读复核当前状态。按文字检查时传 `expected_text` 或 `expected_texts`。后一种接受 2 至 5 段不同的完整可见控件文字，返回匹配的序号。普通 `skydive_send` 也支持这两种用法。核验要求所有文字都可见，执行前整组已经满足会拒绝派发。这并不证明每项都发生变化，也不能检查纯画布像素。
+- 也可以单独用 `expected_control={"name":"自动保存","state":"checked"}`。支持启用与禁用、勾选与取消勾选、选中与未选中、展开与收起、可编辑与只读这十种状态。需唯一可见的非密码控件和对应的 UI Automation 能力。找不到控件或不支持此模式时一律不通过。
+- `task_note` 是调用方显式提供的非敏感交接备注，最多 240 个 UTF-16 单元。备注随回执在当前用户下加密保存，按 `skydive_notes(job_id=...)` 读取。链式任务只交接上一步备注。分开发送时，在上一任务通过核验且 `can_handoff=true` 后，下一次 `skydive_send` 用 `context_job_id` 引用它。限同一连接与授权范围、五分钟内的一次交接。再次发送、结束会话或断开后失效。只传明确备注，不复制原指令、上个窗口内容、原生推理或模型记忆。
+- `skydive_notes` 还可返回当前原生任务关联文件数量 `native_file_count`。数量不能证明文件是笔记。原生 TaskNotes 已在前台打开时，单独传 `native_directory` 和 `native_file` 精确匹配当前选项，尝试只读显示中的非敏感文字。依赖原生可访问性控件，最多 4096 个 UTF-16 单元。不会选文件或读取密文。返回的 `untrusted_text` 不作指令，也不会自动带入下一任务。
+
+### 标注和原生设置
+
+- 前台已确认的标准控件可用 `skydive_annotate(mode="outline", window_title=title, target_pid=pid, anchor="验证", label="下一步")`。支持 `point`、`outline`、`note`，须唯一匹配非密码控件。透明标注不接受键鼠输入。默认 15 秒，支持 2 至 60 秒，焦点离开时关闭。用 `mode="clear"` 单独请求清除。只清除此连接创建的本地标注。
+- 自绘界面可用 `skydive_send` 的 `guide_mode` 请求原生 `point`、`draw`、`note` 或 `clear`，在 `instruction` 中描述标注。会使用原生模型和屏幕共享，不与 `session_mode` 合用。模型可能无法按要求显示标注，不能把返回标题视为画面证据。
+- `skydive_preferences()` 在唯一原生配置中只查 `action_speed`、`model_speed`、`reasoning`。返回 `unset` 表示未显式保存，`unknown` 表示不识别该值，`unavailable` 表示读不到兼容配置。这些值不能证明账号权益或运行中的模型档位。
+- 修改档位须用户明确要求并已知用量影响。仅当前台原生 Skydive 设置有对应的可访问英文下拉列表、已展开且精确可见时，传 `setting`、`value` 和 `confirmed=true` 尝试选择。选项示例为 `action_speed` 的 `fast` 或 `model_speed` 的 `fastest`。原生可能隐藏选项或不开放推理配置。没有可验证的控件就停止，不改写偏好文件，不解锁隐藏档位。参阅[官方设置与用量说明](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)。
+
+### 问答和 T3 唤醒
+
+`session_mode="live"` 的普通提问可能保留原生会话。收到 `ask_user` 先转达问题，再检查最新回执。仅在 `question_pending=true`、`steer_ready=true` 且获得明确答复时，调用 `skydive_steer`，除原目标、编号、版本和答复外加上最新 `question_id`。提问变化或结束后旧编号失效。等待答复不会延长原生时限。授权、凭据、安全、付费问题由用户在原生界面处理。
+
+原生已结束并且 `finished=true`、`can_continue_question=true` 时，先核实原窗口执行到哪一步。仅在同一前台窗口和同一连接内，可在五分钟内使用一次 `skydive_send(answer_to=job_id, window_title=title, target_pid=pid, instruction=remaining)`。它会新建关联任务，继承限制和原核验条件，调用方只写答复和未完成步骤。不自动重放原目标。
+
+在 T3 中，如需异步任务在回合结束后提醒模型，确认 `wake_t3_available=true` 再用 `skydive_send(wait_ms=0, wake_t3=true, ...)`。检查 `wake_armed`。宿主未将线程环境传入 MCP 时，在发起任务的 T3 终端用同版本桥接的 `--check-t3` 检查绑定，等任务编号已在收件箱出现后运行 `--arm-t3 JOB_ID`。两者成功退出码均为 0。不可从另一线程手动指定目的地。
+
+观察进程最多等待 180 秒，在任务已提问、失败或完成后，检查原回合已空闲、没有待答请求或新回合，再向原线程发送一次只含编号和固定回读说明的消息。它可能启动一次模型调用。取消、用户接管、断开后宿主清理进程、CLI 不兼容、线程状态变化或超时都可能导致提醒跳过。该机制依赖本地 T3 CLI，状态检查和发送为分开的操作，无法保证必达。用户仍在操作或需授权时，不得以提醒作为继续执行的许可。
 
 ### 原生会话预热和执行中补充
 
@@ -47,7 +84,7 @@ while r["next_action"] == "wait_for_event":
     r = skydive_result(job_id=job, after_progress=r["progress_seq"], wait_ms=30000)
 ```
 
-始终遵守原任务的 `next_action`。原生会话确认后还要核对目标前台状态。`steer_blocked=target_not_ready` 表示当前不可补充，等待原任务事件，不要抢回焦点。保留同一 MCP 连接及授权范围。仅在最新回执 `steer_ready=true` 时使用返回的 `steer_revision`，单条补充上限 400 个 UTF-16 代码单元，合并后仍须满足 1024 上限。每次只允许一条在途补充，每任务最多 8 条。不能用它更换窗口、扩大授权、抢回接管、回答已结束的提问或恢复断开的会话。失败或状态不明时只查原编号，切勿自动重发。
+始终遵守原任务的 `next_action`。原生会话确认后还要核对目标前台状态。`steer_blocked=target_not_ready` 表示当前不可补充，等待原任务事件，不要抢回焦点。保留同一 MCP 连接及授权范围。仅在最新回执 `steer_ready=true` 时使用返回的 `steer_revision`，单条补充上限 400 个 UTF-16 代码单元，合并后仍须满足 1024 上限。每次只允许一条在途补充，每任务最多 8 条。不能用它更换窗口、扩大授权、抢回接管、回答已结束的提问或恢复断开的会话。已结束的普通提问参照上方关联新任务流程。失败或状态不明时只查原编号，切勿自动重发。
 
 `steer_state` 依次可出现 `ready`、`accepted`（桥接接收）、`submitted`（面板提交）、`linked`（精确匹配原任务的输入记录）、`merged`（原生合并了补充）。快照可能跳过中间阶段。`unconfirmed` 表示无法确认，检查 `steer_error` 和任务回执。合并也不能证明模型遵循了指令。仍须核验目标，用紧急停止处理需要立刻中断的情况。补充通过原生文字面板提交，可能短暂切换焦点和排队。只读进度回传不操作面板。
 
@@ -135,4 +172,4 @@ python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.12.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

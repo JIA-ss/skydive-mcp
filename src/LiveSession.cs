@@ -79,12 +79,15 @@ namespace SkydiveBridge {
                         if(state!="linked")Data["steer_linked_ms"]=job.Age.ElapsedMilliseconds;
                         state="linked";
                         if(ack.hidden&&ack.state=="done"&&String.IsNullOrEmpty(ack.reason)){
+                            if(answering!=null){answered=answering;answering=null;}
                             state="merged";high=ack.id;addition=null;
                         }else if(ack.state!="queued"){Invalidate();return;}
                     }
                 }
             }else if(latest!=high){Invalidate();return;}
             if(row.state!="active"||row.hidden||session!=epoch)return;
+            if(answered!=null&&row.title=="ASK "+answered+" "+goal.Tag)return;
+            answered=null;
             if((state=="ready"||state=="merged")&&revision<MaxChanges&&db.IdleQueue()&&
                 !Stopped(Data)&&!Blocked(job.PanelHint)&&!job.Cancelled&&!Expired()){
                 if(TargetReady())Data["steer_ready"]=true;
@@ -96,14 +99,42 @@ namespace SkydiveBridge {
     void Invalidate(){
         invalid=true;state="unconfirmed";Data["steer_ready"]=false;Data["steer_state"]=state;
     }
+    string question,answered,answering;
+    int questions;
+    // Only a still-active, tagged question is answerable without a new job.
+    internal bool Question(TaskRow row,string text){
+        if(goal.Mode!="live"||invalid||row==null||row.state!="active"||row.hidden||
+            !Sessions.SafeQuestion(text)||Blocked(job.PanelHint)||Blocked(Activity.Notice(row.reason))||
+            true.Equals(Json.Get(Data,"finished")))return false;
+        if(text==answering||text==answered&&question==null)return true;
+        if(addition!=null&&state=="accepted"){Invalidate();return false;}
+        if(question!=text){
+            question=text;questions++;
+            Data["question_id"]=Guid.NewGuid().ToString("N");
+            Data["question_seq"]=questions;
+        }
+        Data["question_pending"]=true;
+        return true;
+    }
+    internal void ClearQuestion(){
+        question=null;
+        Data.Remove("question_pending");Data.Remove("question_id");
+        Data.Remove("reply_text");
+    }
+    bool SamePhase(Ticket t,TaskRow row){
+        string text;
+        var phase=t.Decode(row,out text);
+        if(phase=="pending")return question==null&&answering==null;
+        return phase=="question"&&text!=null&&text==(answering??question)&&Sessions.SafeQuestion(text);
+    }
     bool CheckNow(){
         if(!Available()||epoch==0)return false;
         try{
             using(var db=new TaskStore(TaskStore.Locate())){
                 db.Snapshot();
                 var t=record.Ticket;
-                var row=t.Match(db.Read(t));string ignored;
-                return row!=null&&!row.hidden&&row.state=="active"&&t.Decode(row,out ignored)=="pending"&&
+                var row=t.Match(db.Read(t));
+                return row!=null&&!row.hidden&&row.state=="active"&&SamePhase(t,row)&&
                     !Blocked(Activity.Notice(row.reason)??Activity.ActionHint(row.title))&&
                     db.Session(job.PanelPid)==epoch&&db.HighWater()==high&&db.IdleQueue()&&db.Linked(row,row.request);
             }
@@ -113,11 +144,14 @@ namespace SkydiveBridge {
         if(Json.Number(args,"revision",-1,0,MaxChanges)!=revision)return Rejected("stale_revision");
         if(Json.Number(args,"target_pid",-1,1,Int32.MaxValue)!=goal.Pid||Json.Str(args,"window_title")!=goal.Title)
             return Rejected("target_changed");
+        if(question==null?args.ContainsKey("question_id"):Json.Str(args,"question_id")!=Json.Str(Data,"question_id"))
+            return Rejected("question_changed");
         string text=Json.Str(args,"instruction");
         string prompt=goal.Continuation(text,revision+1);
         string digest=Ticket.Hash(text.Trim());
         if(used.Contains(digest))return Rejected("duplicate_instruction");
         if(!true.Equals(Json.Get(Data,"steer_ready"))||revision>=MaxChanges||!CheckNow()||Expired()||!TargetReady())return Rejected("session_not_ready");
+        if(question!=null){answering=question;ClearQuestion();}
         revision++;used.Add(digest);
         addition=new Ticket{Profile=record.Ticket.Profile,Before=high,Tag=goal.Tag,RequestHash=Ticket.Hash(prompt)};
         approved=false;sentAt=Stopwatch.GetTimestamp();
@@ -160,6 +194,7 @@ namespace SkydiveBridge {
             case "unconfirmed":message="补充或会话归属未确认，切勿重发";break;
             default:message="等待原生会话确认";break;
         }
+        if(true.Equals(Json.Get(d,"question_pending")))message+="，等待普通问题答复 "+d["question_seq"];
         if(d.ContainsKey("steer_blocked"))message+="，目标窗口未就绪，暂不可补充";
         return "，"+message+"（"+d["steer_revision"]+"）"+(true.Equals(Json.Get(d,"steer_ready"))?"，可补充":"");
     }

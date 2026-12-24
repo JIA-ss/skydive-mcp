@@ -67,6 +67,10 @@ internal sealed class TaskStore : IDisposable {
         IdleQueue();
         Scalar("SELECT count(*) FROM history_items WHERE 0 AND kind='user_text' AND created>0 AND json_array_length(CAST(record AS TEXT),'$.task_ids')=1");
     }
+    internal long AssociatedFiles(long task){
+        if(task<=0)return -1;
+        return Scalar("SELECT count(*) FROM file_task_refs WHERE task_id="+task.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
     internal void Snapshot(){Execute("BEGIN");}
     internal long Session(int writer){
         if(writer<=0)return 0;

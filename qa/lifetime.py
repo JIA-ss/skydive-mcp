@@ -19,7 +19,7 @@ def build(root):
             txt=txt.replace('return Native.ActiveDesktop()&&panelPid>0&&Native.IsSkydive(panelPid);', 'return panelPid==1;')
             txt=txt.replace('panelPid=Native.ProcessId()', 'panelPid=1')
         write(name,txt)
-    for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Activity.cs','LiveSession.cs','Delivery.cs','AsyncReceipt.cs'):
+    for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Activity.cs','LiveSession.cs','Preferences.cs','Wake.cs','Annotations.cs','Sessions.cs','Delivery.cs','AsyncReceipt.cs'):
         write(name,read(name).replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")'))
     write('QuickRun.cs',read('QuickRun.cs').replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)','Environment.GetEnvironmentVariable("CODEX_HOME")'))
     s=read('Runner.cs')
@@ -132,7 +132,7 @@ def run(exe,no_uac=False,session=False):
             proc.stdin.close();proc.wait(6);disappeared(final['helper_pid'])
             check('disconnect releases session',True)
             return
-        check('nine tools',len(recv(send('tools/list',{}))['result']['tools'])==9)
+        check('fourteen tools',len(recv(send('tools/list',{}))['result']['tools'])==14)
         check('untrusted arguments rejected','error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,turn_id=guid())})))
         check('no UAC mode',tool(a,args=dict(job,allow_uac=False))['state']=='integrity_mismatch')
         check('missing metadata uses one-shot',tool({})['helper_exited'])

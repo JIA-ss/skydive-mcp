@@ -14,6 +14,8 @@ namespace SkydiveBridge {
  // The outgoing instruction and the window title never enter the inbox.
  internal sealed class Record {
     public Ticket Ticket {get;set;}
+    // Only an explicit caller note is retained, never a generated title as context.
+    public string Note {get;set;}
     public D Result {get;set;}
     public DateTime Created {get;set;}
     public List<D> Timeline {get;set;}
@@ -101,7 +103,9 @@ namespace SkydiveBridge {
             if(file.LastWriteTimeUtc>=DateTime.UtcNow.AddDays(-7))continue;
             try{
                 string id=Path.GetFileNameWithoutExtension(file.Name);
-                if(Read(id).Created.ToUniversalTime()<DateTime.UtcNow.AddDays(-7))File.Delete(FileName(id));
+                if(Read(id).Created.ToUniversalTime()<DateTime.UtcNow.AddDays(-7)){
+                    File.Delete(FileName(id));File.Delete(Path.Combine(Root,id+".wake"));
+                }
             }catch{}
         }
     }
@@ -141,6 +145,9 @@ namespace SkydiveBridge {
     }
     readonly HashSet<string> alerts=new HashSet<string>();
     bool durable;
+    internal void WakeArmed(){
+        lock(gate)record.Result["wake_armed"]=true;
+    }
     internal Delivery(Job j){
         job=j;
         record=new Record{Created=DateTime.UtcNow,Result=new D{
@@ -174,6 +181,12 @@ namespace SkydiveBridge {
                         job.Goal=q;
                         live=new LiveSession(job,q,record);
                     }
+                    record.Note=q.Note;
+                    job.Request=q;
+                    if(q.Note!=null)record.Result["has_task_note"]=true;
+                    if(q.Guide!=null)record.Result["guide_mode"]=q.Guide;
+                    if(q.ControlState!=null)record.Result["verification_control_state"]=q.ControlState;
+                    if(q.ExpectedTexts!=null)record.Result["verification_count"]=q.ExpectedTexts.Length;
                     record.Ticket=new Ticket{Profile=db.Profile,Before=db.HighWater(),Tag=q.Tag,RequestHash=Ticket.Hash(q.Prompt())};
                     Inbox.Write(job.Token,record);durable=true;
                 }
@@ -191,6 +204,12 @@ namespace SkydiveBridge {
                 if(session!=null)db.Snapshot();
                 var row=t.Match(db.Read(t)); string reply;
                 string state=t.Decode(row,out reply);
+                if(session!=null){
+                    if(state=="question"&&session.Question(row,reply)){
+                        state="pending";
+                        if(!true.Equals(Json.Get(d,"question_pending")))reply=null;
+                    }else session.ClearQuestion();
+                }
                 d.Remove("store_error");
                 d["request_matched"]=row!=null;d["reply_state"]=state;
                 if(reply!=null)d["reply_text"]=reply;
@@ -203,6 +222,9 @@ namespace SkydiveBridge {
                     }else{
                         d.Remove("native_hint");
                         if(hint!=null)d["native_notice"]=hint;
+                    }
+                    if(state!="pending"||prior!="pending"){
+                        try{d["native_file_count"]=db.AssociatedFiles(row.id);}catch{}
                     }
                     if(activity)db.Activity(row,d);
                     if(session!=null)session.Observe(db,row);
@@ -306,6 +328,8 @@ namespace SkydiveBridge {
                     string phase=Json.Str(d,"reply_state");
                     if(true.Equals(Json.Get(d,"request_matched")))job.NativeState=phase;
                     if(live!=null&&phase=="pending")live.CheckDeadline();
+                    if(true.Equals(Json.Get(d,"question_pending"))&&alerts.Add("ask"+d["question_seq"]))
+                        Resident.Alert(job.Token,"question");
                     if(!observing&&markers!=null&&visible!=null&&phase=="pending"){
                         observing=true;
                         ThreadPool.QueueUserWorkItem(delegate{ObserveMarkers(markers,visible);});
@@ -350,6 +374,9 @@ namespace SkydiveBridge {
     static void Describe(D d){
         bool finished=true.Equals(Json.Get(d,"finished"));
         string kind=Kind(d);
+        if(!finished&&true.Equals(Json.Get(d,"question_pending"))&&Json.Str(d,"state")!="worker_unconfirmed"){
+            d["next_action"]="ask_user";d["event"]="question";d["retry_safe"]=false;return;
+        }
         if(!finished&&!Interrupt(kind)&&Json.Str(d,"state")!="worker_unconfirmed"){
             d["next_action"]="wait_for_event";return;
         }
@@ -373,6 +400,8 @@ namespace SkydiveBridge {
             if(Terminal(d)&&!d.ContainsKey("reply_ms"))d["reply_ms"]=job.Age.ElapsedMilliseconds;
             string kind=Kind(d);
             Describe(d);UpdateProgress(d,job.Age.ElapsedMilliseconds);
+            if(job.PreviousId!=null)d[job.Relation]=job.PreviousId;
+            if(job.Parent==null&&job.Request!=null)Sessions.Remember(job,d);
             Persist();Monitor.PulseAll(gate);
             if(notified!=kind){notified=kind;Resident.Alert(job.Token,kind);}
         }
@@ -408,7 +437,7 @@ namespace SkydiveBridge {
                 int current=(int)d["progress_seq"];
                 bool finished=true.Equals(d["finished"]),interrupt=Interrupt(Json.Str(d,"reply_state"));
                 long left=ms==Timeout.Infinite?Timeout.Infinite:ms-clock.ElapsedMilliseconds;
-                if(finished||interrupt||Server.Closing||(after>=0&&current!=after)||(ms!=Timeout.Infinite&&left<=0)){
+                if(finished||interrupt||true.Equals(Json.Get(d,"question_pending"))&&after<0||Server.Closing||(after>=0&&current!=after)||(ms!=Timeout.Infinite&&left<=0)){
                     var copy=new D(d);
                     if(ms==0&&!finished&&!interrupt)copy["state"]="accepted";
                     copy["durable"]=durable;
@@ -447,6 +476,8 @@ namespace SkydiveBridge {
                 (!true.Equals(Json.Get(d,"finished"))||Json.Str(d,"state")=="idle_unverified");
             if(!watching||clock.ElapsedMilliseconds>=ms){
                 if(!true.Equals(d["finished"])){d["state"]="worker_unconfirmed";d["retry_safe"]=false;}
+                d.Remove("can_handoff");d.Remove("can_continue_question");d.Remove("question_pending");d.Remove("question_id");
+                Sessions.Describe(id,d);
                 if(d.ContainsKey("steer_ready"))d["steer_ready"]=false;
                 Describe(d);
                 if(d.ContainsKey("progress_seq"))UpdateProgress(d,Convert.ToInt64(Json.Get(d,"progress_ms")));

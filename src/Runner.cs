@@ -118,7 +118,8 @@ namespace SkydiveBridge {
        if(id==0&&!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
        var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
-       job.PanelPid=id;
+       if(job.Pinned!=null&&(target==null||target.Handle!=job.Pinned.Handle||!job.Pinned.ReadyToSend()))return job.Reply("target_changed");
+       job.OriginalTarget=target;job.PanelPid=id;
        bool checkEntry=!q.Demo&&job.Events!=null&&q.CanIncludeEntryHint();
        long armed=0;
        if(id==0&&!q.Demo)return job.Reply("skydive_not_running");
@@ -306,6 +307,7 @@ namespace SkydiveBridge {
           payload["instruction"]=q.Action;payload["expected_text"]="checked_by_parent";
           payload["draft_only"]=q.DraftOnly;
           if(q.Mode!=null)payload["session_mode"]=q.Mode;
+          if(q.Guide!=null)payload["guide_mode"]=q.Guide;
           if(q.FocusedEntry)payload["entry_hint"]=true;
           if(!String.IsNullOrEmpty(q.DoneWhen))payload["done_when"]=q.DoneWhen;
           if(!String.IsNullOrEmpty(q.Constraints))payload["constraints"]=q.Constraints;
