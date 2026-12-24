@@ -25,6 +25,16 @@ namespace SkydiveBridge {
        return null;
     }
     internal bool Idle {get{return !Busy&&!Voice&&((Editor!=null&&Value=="")||(Collapsed&&Editor==null));}}
+    // Fetch the panel metadata in one UIA call per window. Never cache editor
+    // values or reuse an element across requests. Actions recheck the live owner.
+    static AutomationElementCollection Children(AutomationElement root){
+       var request=new CacheRequest{TreeScope=TreeScope.Element,TreeFilter=Condition.TrueCondition};
+       foreach(var property in new[]{AutomationElement.IsOffscreenProperty,AutomationElement.IsPasswordProperty,
+           AutomationElement.ProcessIdProperty,AutomationElement.ControlTypeProperty,AutomationElement.NameProperty,
+           AutomationElement.ClassNameProperty,AutomationElement.IsEnabledProperty,AutomationElement.IsKeyboardFocusableProperty,
+           AutomationElement.HasKeyboardFocusProperty})request.Add(property);
+       using(request.Activate())return root.FindAll(TreeScope.Descendants,Condition.TrueCondition);
+    }
     internal static ViewState Capture(PanelView panel){
        var st=new ViewState();
        int pid=panel.pid;
@@ -37,10 +47,10 @@ namespace SkydiveBridge {
          if(rect.W<150)continue;
          var root=AutomationElement.FromHandle(h);
          if(root==null)continue;
-         var children=root.FindAll(TreeScope.Descendants,Condition.TrueCondition);
+         var children=Children(root);
          st.Count+=children.Count;
          foreach(AutomationElement child in children.Cast<AutomationElement>().Take(120)){
-            var cur=child.Current;
+            var cur=child.Cached;
             if(cur.IsOffscreen||cur.IsPassword||cur.ProcessId!=pid)continue;
             var t=cur.ControlType;
             var name=(cur.Name??"").Trim();
@@ -91,6 +101,9 @@ namespace SkydiveBridge {
     internal void Describe(D result){
        result["panel_input"]=background?"background_uia":original!=IntPtr.Zero?"focused":"none";
        result["panel_cleanup"]=cleanup;
+       result["panel_expanded"]=Debug.ContainsKey("expanded");
+       if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
+       if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
     }
     bool TargetStillSelected(){
        if(isTest)return true;
@@ -143,26 +156,41 @@ namespace SkydiveBridge {
            object press;
            if(st.Expand.Current.ProcessId!=pid||!st.Expand.Current.IsEnabled)return "wrong_owner";
            if(!st.Expand.TryGetCurrentPattern(InvokePattern.Pattern,out press))return "cannot_expand";
-           ((InvokePattern)press).Invoke();Debug["expanded"]=true;Thread.Sleep(360);
-           v=PanelView.Get();if(v.pid!=pid)return "session_changed";st=ViewState.Capture(v);
-           if(st.Voice||st.Busy||!String.IsNullOrEmpty(st.Value))return "busy_or_existing_draft";
+           ((InvokePattern)press).Invoke();Debug["expanded"]=true;
+           var expand=Stopwatch.StartNew();
+           do{
+              if(job.Cancelled)return "cancelled_before_send";
+              v=PanelView.Get(pid);if(v.pid!=pid)return "session_changed";
+              st=ViewState.Capture(v);
+              if(st.Voice||st.Busy||!String.IsNullOrEmpty(st.Value))return "busy_or_existing_draft";
+              if(st.Editor!=null&&st.Idle)break;
+              Thread.Sleep(16);
+           }while(expand.ElapsedMilliseconds<600);
        }
        if(CanCompose(v,st)){background=true;return null;}
        if(!v.IsFocused){
            if(!TargetStillSelected()||job.Cancelled)return "target_not_foreground";
            var host=Host(pid);
            if(host!=IntPtr.Zero)Native.SetForegroundWindow(host);
-           Thread.Sleep(180);
-           v=PanelView.Get();
-           if(!v.IsFocused&&st.Editor!=null){try{st.Editor.SetFocus();}catch{} Thread.Sleep(140);}
+           var focus=Stopwatch.StartNew();
+           do{
+              v=PanelView.Get(pid);
+              if(v.pid!=pid)return "session_changed";
+              if(v.IsFocused||job.Cancelled)break;
+              if(!TargetStillSelected())return "target_not_foreground";
+              Thread.Sleep(12);
+           }while(focus.ElapsedMilliseconds<180);
+           if(!v.IsFocused&&!job.Cancelled&&st.Editor!=null&&TargetStillSelected()){
+              try{st.Editor.SetFocus();}catch{}
+           }
        }
        var timer=Stopwatch.StartNew();
        do{
-         v=PanelView.Get();
+         v=PanelView.Get(pid);
          if(v.pid!=pid)return "session_changed";
          if(job.Cancelled)return "cancelled_before_send";
          if(SafeHost(v))break;
-         Thread.Sleep(110);
+         Thread.Sleep(timer.ElapsedMilliseconds<300?15:60);
        }while(timer.ElapsedMilliseconds<2900);
        st=ViewState.Capture(v);
        Debug["controls"]=st.Controls.ToArray();Debug["count"]=st.Count;
@@ -177,7 +205,7 @@ namespace SkydiveBridge {
     }
     bool Matches(PanelView v){return v.pid==pid&&SafeHost(v)&&v.root==original;}
     public string Stage(string text){
-       var v=PanelView.Get();var st=ViewState.Capture(v);
+       var v=PanelView.Get(pid);var st=ViewState.Capture(v);
        if(!CanEdit(v,st)||!TargetStillSelected()||!st.Idle||!String.IsNullOrEmpty(st.Value)||job.Cancelled)return "unsafe_focus";
        draft=text;object pat;
        if(st.Editor!=null&&st.Editor.TryGetCurrentPattern(ValuePattern.Pattern,out pat)&&!((ValuePattern)pat).Current.IsReadOnly){
@@ -192,12 +220,15 @@ namespace SkydiveBridge {
        int stable=0;
        var timer=Stopwatch.StartNew();
        while(timer.ElapsedMilliseconds<3900){
-          Thread.Sleep(background?65:125);
-          v=PanelView.Get();st=ViewState.Capture(v);
+          if(job.Cancelled)return "cancelled_before_send";
+          if(timer.ElapsedMilliseconds!=0||stable>0)Thread.Sleep(timer.ElapsedMilliseconds<240?8:45);
+          v=PanelView.Get(pid);st=ViewState.Capture(v);
           if(v.pid!=pid||job.Cancelled)return "session_changed";
           if(CanEdit(v,st)&&!st.Busy&&!st.Voice&&st.Value==text){
              stable++;
-             if(stable>=3&&timer.ElapsedMilliseconds>=(background?180:780))break;
+             // Three matching snapshots followed by an independent live read at
+             // Submit. The old fixed delay also penalized a fully ready editor.
+             if(stable>=3&&(!background||st.SubmitButton.Current.IsEnabled))break;
           }else stable=0;
        }
        Debug["length"]=st.Value==null?-1:st.Value.Length;
@@ -209,7 +240,7 @@ namespace SkydiveBridge {
     }
     public void Submit(){
        var v=PanelView.Get();var st=ViewState.Capture(v);
-       if(job.Cancelled||!CanEdit(v,st)||st.Busy||st.Voice||!TargetStillSelected())throw new ApplicationException("unsafe_to_submit");
+       if(job.Cancelled||v.pid!=pid||!CanEdit(v,st)||st.Busy||st.Voice||!TargetStillSelected())throw new ApplicationException("unsafe_to_submit");
        if(st.Value!=draft||ViewState.Read(st.Editor)!=draft)throw new ApplicationException("draft_changed");
        object p;
        if(st.SubmitButton!=null&&st.SubmitButton.Current.IsEnabled&&st.SubmitButton.TryGetCurrentPattern(InvokePattern.Pattern,out p)){
@@ -227,7 +258,7 @@ namespace SkydiveBridge {
        }
     }
     string InspectActivity(){
-       var v=PanelView.Get();if(v.pid!=pid)throw new ApplicationException("session_changed");
+       var v=PanelView.Get(pid);if(v.pid!=pid)throw new ApplicationException("session_changed");
        var st=ViewState.Capture(v);
        if(isTest)Debug["connection_error"]=st.Error;
        if(st.Slow) Debug["slow_connection"]=true;
@@ -245,7 +276,7 @@ namespace SkydiveBridge {
        return "uncertain";
     }
     public bool TryStop(){
-        var v=PanelView.Get();
+        var v=PanelView.Get(pid);
         if(v.pid!=pid)return false;
         var s=ViewState.Capture(v);object ip;
         if(!s.Busy||s.Voice||s.Stop==null||!String.IsNullOrEmpty(s.Value)||
@@ -257,7 +288,7 @@ namespace SkydiveBridge {
         if(handedBack||draft==null||!job.Submitted||job.Cancelled||
            job.NativeState=="takeover"||job.NativeState=="question"||job.NativeState=="failed")return;
         try{
-           var v=PanelView.Get();if(v.pid!=pid)return;
+           var v=PanelView.Get(pid);if(v.pid!=pid)return;
            var s=ViewState.Capture(v);if(s.Voice||s.Busy||s.Error)return;
            // Never expand a collapsed panel or synthesize Escape at the end.
            // Either can return Windows focus to the chat application.
@@ -272,7 +303,7 @@ namespace SkydiveBridge {
         }catch{}
     }
     public bool ClearOwnDraft(){
-       var v=PanelView.Get();
+       var v=PanelView.Get(pid);
        var st=ViewState.Capture(v);
        if(!CanEdit(v,st))return false;
        if(st.Idle&&String.IsNullOrEmpty(st.Value))return true;

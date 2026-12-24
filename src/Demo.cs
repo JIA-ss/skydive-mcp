@@ -13,7 +13,7 @@ namespace SkydiveBridge {
     internal volatile int Clicks;
     internal IntPtr Handle;
     internal string Code,Title,Marker;
-    internal long ClickAt;
+    internal long ClickAt,FirstTypedAt;
     private Exception problem;
     internal Demo(int duration) {
         byte[] salt=new byte[8];
@@ -48,7 +48,10 @@ namespace SkydiveBridge {
        var input=new TextBox{Name="TestCode",AccessibleName="测试码 Test code",Location=new Point(49,203),Size=new Size(370,56),Font=new Font("Consolas",34,FontStyle.Bold,GraphicsUnit.Pixel),TextAlign=HorizontalAlignment.Center,MaxLength=12,Multiline=false,BorderStyle=BorderStyle.FixedSingle,TabIndex=0};
        var button=new Button{Name="Verify",Text="验证  Verify",Location=new Point(445,200),Size=new Size(172,52),ForeColor=Color.White,BackColor=C("047867"),TabIndex=1,FlatStyle=FlatStyle.Flat,Font=new Font("Microsoft YaHei UI",20,FontStyle.Bold,GraphicsUnit.Pixel)};
        button.FlatAppearance.BorderSize=0;
-       input.MouseDown+=delegate{Reached=true;};input.TextChanged+=delegate{Typed=input.Text.Length>0;};card.Controls.Add(input);card.Controls.Add(button);
+       input.MouseDown+=delegate{Reached=true;};input.TextChanged+=delegate{
+           if(input.Text.Length>0)Interlocked.CompareExchange(ref FirstTypedAt,Stopwatch.GetTimestamp(),0);
+           Typed=input.Text.Length>0;
+       };card.Controls.Add(input);card.Controls.Add(button);
        var status=TextBoxLabel(card,"等待 Skydive 操作",46,275,560,47,23,"164E78",true);
        var hint=TextBoxLabel(card,"本地测试    ·    Esc 关闭测试窗口",46,334,560,32,16,"66788B",false);
        button.Click+=delegate{

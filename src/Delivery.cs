@@ -140,10 +140,25 @@ namespace SkydiveBridge {
     void Persist(){
         try{Inbox.Write(job.Token,record);durable=true;}catch{durable=false;}
     }
+    // WAL changes wake this job without a polling round trip through the model.
+    // Keep the periodic read as a fallback for unsupported or coalesced events.
+    FileSystemWatcher ObserveWrites(){
+        FileSystemWatcher watcher=null;
+        try{
+            var path=TaskStore.Locate();
+            if(Ticket.Hash(Path.GetFullPath(path))!=record.Ticket.Profile)return null;
+            watcher=new FileSystemWatcher(Path.GetDirectoryName(path),Path.GetFileName(path)+"-wal");
+            watcher.NotifyFilter=NotifyFilters.LastWrite|NotifyFilters.Size;
+            watcher.Changed+=delegate{lock(gate){changed=true;Monitor.PulseAll(gate);}};
+            watcher.EnableRaisingEvents=true;
+            return watcher;
+        }catch{if(watcher!=null)watcher.Dispose();return null;}
+    }
+    bool changed;
     void Watch(){
         bool waiting=false;
         try{
-            for(;;){
+            using(var watcher=ObserveWrites())for(;;){
                 lock(gate){
                     var d=record.Result;
                     if(true.Equals(d["finished"]))return;
@@ -164,7 +179,10 @@ namespace SkydiveBridge {
                     if(!waiting&&phase=="unconfirmed"&&job.Age.ElapsedMilliseconds>=20000){
                         waiting=true;Resident.Alert(job.Token,"waiting");
                     }
-                    Monitor.Wait(gate,250);
+                    changed=false;
+                    Monitor.Wait(gate,watcher==null?100:200);
+                    // Coalesce bursts while letting the SQLite writer commit.
+                    if(changed)Monitor.Wait(gate,8);
                 }
             }
         }catch{ /* A final read is also performed when the foreground worker ends. */ }

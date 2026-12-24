@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.7.0
+# Windows 常驻桥接 1.8.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -7,7 +7,9 @@
 在 T3 中将 MCP 服务器命名为 `skydive`，启用 `eager`，命令为解压后目录内的 `SkydiveMCP.exe`，参数为 `--stdio --allow-panel-uac --warm-once --notify`。
 
 - `--warm-once` 在首个 MCP 连接初始化后检查桌面及系统权限。若条件满足而 Skydive 尚未运行，调用 Windows 注册的 Skydive 应用入口一次。这可能显示原生面板。只在有 MCP 连接时保留预热标记，所有连接关闭后下次可再预热。不会循环重启或派发桌面任务。去掉参数可取消预热。
-- `--allow-panel-uac` 保留按需申请面板权限的能力。没有常驻提权助手，不代替用户确认。要完全禁用提权请求，替换为 `--no-panel-uac`。
+- `--allow-panel-uac` 允许按需请求面板权限。只有用户本人可以确认 Windows 的授权提示。禁止提权时改用 `--no-panel-uac`，同时去掉任何助手复用参数。
+- 对可信的单用户客户端，可在上述参数末尾加 `--session-panel`。首个需要权限的操作启动助手，后续任务在同一条 stdio 连接内复用它。预热及状态检查本身不会提权。不要和 `--task-uac` 一起使用。不同连接之间不复用助手。
+- 助手只通过既有父进程的管道接收已验证的任务，每个任务另建独立管道。取消、检测到用户接管、锁屏、Skydive 进程结束、客户端断线或空闲 300 秒都会释放助手。可在空闲时用 `skydive_end_task` 主动释放。退出助手后，Skydive 本体仍可常驻。
 - `--notify` 通过 Windows 通知区域提示问题、失败、任务结束或持续等待。仅显示编号前缀和通用状态。系统勿扰、通知设置或 MCP 进程退出可能阻止显示。去掉该参数可关闭通知。停用 T3 的该 MCP 即可停用桥接，原生客户端由用户自行退出。
 
 先用 `skydive_status` 核对版本、`ui_access`、`result_store` 和 `can_request`。若状态为 `restart_required`，等待用户重启 Windows。若为 `result_store_unavailable`，先检查官方客户端是否完成设置、唯一活动任务库是否采用受支持的 schema 4。无法确认时暂停派发。授权和用户接管始终优先。
@@ -36,10 +38,22 @@
 
 ### 通知、恢复与计时
 
-- 桥接以只读方式每约 250 毫秒检查一次本地任务库。匹配依据包括派发前记录的库、递增行号、完整指令摘要、随机标记和提交 ID。只解析包含本任务标记的记录。问题、结果和失败的标题标记分别为 `ASK`、`OK`、`NO`。原生应用未写入预期回执时，可能只能返回状态。任意原生对话框里的问题无法保证获取。
+- 任务进行中，桥接监听本地 SQLite 写入日志的变化并只读检查匹配的任务。若事件丢失，每约 200 毫秒补查一次。无法监听文件时改用 100 毫秒间隔。匹配依据包括派发前记录的库、递增行号、完整指令摘要、随机标记和提交 ID。只解析包含本任务标记的记录。问题、结果和失败的标题标记分别为 `ASK`、`OK`、`NO`。原生应用未写入预期回执时，可能只能返回状态。任意原生对话框里的问题无法保证获取。
 - 派发约 20 秒仍未匹配任务时提醒一次。已匹配并正常运行的任务保持静默。面板结束后仍缺回执时最多再观察约 30 秒。Windows 通知只显示编号前缀和通用状态，无法唤醒已结束的 T3 回合。
 - 连接中断后可用 `skydive_inbox` 查看最近七天的状态摘要，按原编号回读。记录使用 Windows 当前用户 DPAPI 加密，存放在 `%LOCALAPPDATA%\SkydiveWindowsMCP\jobs-v1`，后续任务结束时清理过期记录。
-- 用 `worker_submit_ms`、`worker_busy_ms` 查看面板进程计时，用 `matched_ms`、`reply_ms`、`wall_ms` 查看主进程计时。提权时两个进程的起点不同。无匹配数据时部分计时字段缺失。
+- `session_panel_enabled` 表示是否启用连接内复用，`task_helper_active` 表示助手当前是否存活，实际是否复用以本次回执的 `helper_reused` 为准。只读状态不会延长助手的空闲期限。
+
+| 计时字段 | 含义 |
+| --- | --- |
+| `dispatch_ms` | 从 MCP 创建本次任务到面板完成发送调用。尚未证明原生应用已收到。 |
+| `busy_ms` | 从同一起点到首次观察到 Skydive 工作状态。 |
+| `matched_ms` | 从同一起点到只读任务库中匹配到指令。 |
+| `reply_ms` | 从同一起点到首次匹配到问题或终态回复。 |
+| `wall_ms` | 从同一起点到桥接完成。问题可能先于收尾返回。 |
+| `helper_ready_ms`、`prepare_ms`、`stage_ms` | 助手连接、面板准备和写入核对各自的耗时。 |
+| `worker_submit_ms`、`worker_busy_ms` | 保留的工作进程内部计时，起点可能晚于主进程。 |
+
+所有时长以毫秒为单位。未观测到的阶段可能没有对应字段。上述时长不含外层模型思考和调用前的目标检查。要测量第一次输入，可在隔离的测试窗口查看 `first_input_ms`，其起点是测试窗口报告就绪的时刻。
 
 ## 版本兼容
 
@@ -54,7 +68,8 @@
 .\dist\Tests.exe
 python qa\resident_test.py
 python qa\goal_test.py
+python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.7.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.8.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

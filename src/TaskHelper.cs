@@ -10,13 +10,21 @@ using System.Collections.Generic;
 using System.Linq;
 using D=System.Collections.Generic.Dictionary<string,object>;
 namespace SkydiveBridge {
- // One helper per authenticated Codex turn. Its control channel accepts only a
- // random, single-use job name. Each job gets a fresh, separately verified pipe.
+ // Bound to one authenticated turn or, with explicit startup opt-in, one stdio
+ // connection. The control channel accepts only single-use job names and pings.
+ // Each job gets a fresh, separately verified pipe and a fresh target check.
  internal sealed class TaskHelper {
     static readonly object gate=new object();
     static readonly Dictionary<string,TaskHelper> helpers=new Dictionary<string,TaskHelper>();
     readonly TurnScope scope;
     readonly TurnWatch watch;
+    internal const int SessionIdleSeconds=300;
+    readonly int panelPid;
+    long lastUse=Stopwatch.GetTimestamp();
+    bool SessionValid(){
+       if(current==null&&Stopwatch.GetTimestamp()-Interlocked.Read(ref lastUse)>=SessionIdleSeconds*Stopwatch.Frequency)return false;
+       return Native.ActiveDesktop()&&panelPid>0&&Native.IsSkydive(panelPid);
+    }
     readonly NamedPipeServerStream control;
     readonly Process child;
     readonly StreamReader read;
@@ -28,12 +36,13 @@ namespace SkydiveBridge {
     internal int Uses;
     TaskHelper(TurnScope identity,TurnWatch monitor,NamedPipeServerStream pipe,Process process){
         scope=identity;watch=monitor;control=pipe;child=process;Pid=process.Id;
+        if(identity==TurnScope.Connection)panelPid=Native.ProcessId();
         read=new StreamReader(pipe,Encoding.UTF8,false,2048,true);
         write=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true};
     }
     bool Healthy(){
        if(closing.WaitOne(0))return false;
-       try{lock(watchLock)return !closing.WaitOne(0)&&!watch.Ended()&&control.IsConnected&&!child.WaitForExit(0);}
+       try{lock(watchLock)return !closing.WaitOne(0)&&(scope==TurnScope.Connection?SessionValid():!watch.Ended())&&control.IsConnected&&!child.WaitForExit(0);}
        catch{return false;}
     }
     internal static bool Active(TurnScope id){
@@ -65,7 +74,7 @@ namespace SkydiveBridge {
           var j=current;if(j!=null)j.Cancelled=true;
        }
        try{control.Dispose();}catch{}
-       lock(watchLock)try{watch.Dispose();}catch{}
+       if(watch!=null)lock(watchLock)try{watch.Dispose();}catch{}
        bool exited=false;
        try{exited=child.WaitForExit(2300);}catch{}
        child.Dispose();
@@ -75,8 +84,7 @@ namespace SkydiveBridge {
        var clock=Stopwatch.StartNew();
        while(!closing.WaitOne(320)){
           if(Server.Closing||!Healthy()){Close();return;}
-          // No prompt cache or persistent listener. Keep an idle child only while
-          // the owning MCP process and the current turn monitor are both healthy.
+          // Pings prove the parent is alive but do not renew the session idle timer.
           if(current==null&&clock.ElapsedMilliseconds>=5000){
              try{lock(writeLock){if(current==null&&!closing.WaitOne(0))write.WriteLine("ping");}}
              catch{Close();return;}
@@ -84,10 +92,11 @@ namespace SkydiveBridge {
           }
        }
     }
-    // Return null for clients without a verifiable end-of-turn source.
+    // Only connection mode can reuse without a verifiable turn boundary.
     internal static TaskHelper For(Job job){
        var id=job.Scope;
-       if(!Server.TaskUac||id==null)return null;
+       bool session=Server.SessionPanel&&id==TurnScope.Connection;
+       if(!session&&(!Server.TaskUac||id==null))return null;
        Advance(id);
        TaskHelper old;
        lock(gate)helpers.TryGetValue(id.Key,out old);
@@ -96,8 +105,8 @@ namespace SkydiveBridge {
           old.Close();
           throw new ApplicationException("task_helper_ended");
        }
-       var watch=TurnWatch.Open(id);
-       if(watch==null)return null;
+       var watch=session?null:TurnWatch.Open(id);
+       if(!session&&watch==null)return null;
        var nonce=Guid.NewGuid().ToString("N");
        NamedPipeServerStream pipe=null;Process child=null;
        try{
@@ -107,7 +116,7 @@ namespace SkydiveBridge {
           if(!wait.AsyncWaitHandle.WaitOne(6500))throw new ApplicationException("helper_unavailable");
           pipe.EndWaitForConnection(wait);
           if(!Assistant.FromChild(pipe,child.Id))throw new ApplicationException("helper_identity_mismatch");
-          if(Server.Closing||job.Cancelled||watch.Ended())throw new ApplicationException("cancelled_before_send");
+          if(Server.Closing||job.Cancelled||watch!=null&&watch.Ended())throw new ApplicationException("cancelled_before_send");
           var h=new TaskHelper(id,watch,pipe,child);
           lock(gate){helpers.Add(id.Key,h);}
           pipe=null;child=null;watch=null;
@@ -129,6 +138,7 @@ namespace SkydiveBridge {
        try{
           var a=read.ReadLineAsync();
           if(!a.Wait(2500)||a.Result!="done "+j.Token)return false;
+          Interlocked.Exchange(ref lastUse,Stopwatch.GetTimestamp());
           current=null;
           return Healthy();
        }catch{return false;}

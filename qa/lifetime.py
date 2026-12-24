@@ -11,6 +11,10 @@ def build(root):
     for name in ['Server.cs','QuickRun.cs','TaskHelper.cs','TurnScope.cs','Workflow.cs','Panel.cs','Integrity.cs','Native.cs','Demo.cs','SkydiveUI.cs']:
         txt=read(name)
         if name=='TurnScope.cs':txt=txt.replace('IdleSeconds=600','IdleSeconds=4')
+        if name=='TaskHelper.cs':
+            txt=txt.replace('SessionIdleSeconds=300','SessionIdleSeconds=2')
+            txt=txt.replace('return Native.ActiveDesktop()&&panelPid>0&&Native.IsSkydive(panelPid);', 'return panelPid==1;')
+            txt=txt.replace('panelPid=Native.ProcessId()', 'panelPid=1')
         write(name,txt)
     for name in ('TaskStore.cs','Ticket.cs','Resident.cs','Delivery.cs','AsyncReceipt.cs'):
         write(name,read(name).replace('Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)', 'Environment.GetEnvironmentVariable("CODEX_HOME")'))
@@ -29,6 +33,8 @@ def build(root):
     s=s[:s.index('                  var ui=new SkydiveUI(j,q.Demo,target);')]+'''                  var clock=Stopwatch.StartNew();
                   while(!j.Cancelled&&clock.ElapsedMilliseconds<(q.Action=="wait"?4000:175))Thread.Sleep(15);
                   j.Submitted=true;D r=j.Reply(j.Cancelled?"cancelled":"verified",!j.Cancelled);
+                  if(q.Action=="handover")r=j.Reply("manual_takeover");
+                  if(q.Action=="question")r=j.Reply("needs_input");
                   if(q.DraftOnly){
                      r=j.Reply("review_required");r["draft_only"]=true;r["observed_busy"]=true;r["requires_check"]=true;
                   }
@@ -74,10 +80,10 @@ def check(what,value):
     global count
     assert value,what
     count+=1;print('PASS',what,flush=True)
-def run(exe,no_uac=False):
+def run(exe,no_uac=False,session=False):
     a=scope();b=scope()
     for i in (a,b):event(i)
-    proc=sp.Popen([str(exe),'--stdio']+(['--no-panel-uac'] if no_uac else ['--allow-panel-uac','--task-uac']),stdin=sp.PIPE,stdout=sp.PIPE,encoding='utf8',env=dict(os.environ,CODEX_HOME=str(home)),creationflags=sp.CREATE_NO_WINDOW)
+    proc=sp.Popen([str(exe),'--stdio']+(['--no-panel-uac'] if no_uac else ['--allow-panel-uac','--session-panel' if session else '--task-uac']),stdin=sp.PIPE,stdout=sp.PIPE,encoding='utf8',env=dict(os.environ,CODEX_HOME=str(home)),creationflags=sp.CREATE_NO_WINDOW)
     seq=0
     def send(method,params):
         nonlocal seq
@@ -98,6 +104,30 @@ def run(exe,no_uac=False):
         if no_uac:
             d=tool(a,args=dict(job,allow_uac=True))
             check('no-prompt mode cannot be overridden by a tool',d['state']=='integrity_mismatch' and not d['submitted'])
+            return
+        if session:
+            first=tool({},'skydive_send',job)
+            first_pid=first['helper_pid']
+            check('helper starts on first request',first['uac_requested'] and first['task_helper_active'] and not gone(first_pid))
+            refused=tool({},args=dict(job,allow_uac=False))
+            check('warm process cannot override allow_uac=false',refused['state']=='integrity_mismatch' and not refused['submitted'])
+            again=tool({},'skydive_send',job)
+            check('same connection reuses panel without relaunch',again['helper_reused'] and again['helper_pid']==first_pid and not again['uac_requested'])
+            question=tool({},args=dict(job,instruction='question'))
+            check('waiting for clarification keeps helper idle',question['task_helper_active'] and not question['verified'])
+            manual=tool({},args=dict(job,instruction='handover'))
+            check('manual takeover releases session',manual['helper_exited'] and not manual['task_helper_active'] and gone(first_pid))
+            later=tool({})
+            check('new request after takeover needs fresh helper',later['uac_requested'] and not later['helper_reused'])
+            check('explicit end releases session',tool({},'skydive_end_task')['helper_exited'] and gone(later['helper_pid']))
+            idle=tool({})
+            disappeared(idle['helper_pid'],6)
+            check('session releases after inactivity',True)
+            fresh=tool({})
+            check('stop releases ready session',tool({},'skydive_stop')['helper_exited'] and gone(fresh['helper_pid']))
+            final=tool({})
+            proc.stdin.close();proc.wait(6);disappeared(final['helper_pid'])
+            check('disconnect releases session',True)
             return
         check('eight tools',len(recv(send('tools/list',{}))['result']['tools'])==8)
         check('untrusted arguments rejected','error' in recv(send('tools/call',{'name':'skydive_run','arguments':dict(job,turn_id=guid())})))
@@ -196,5 +226,6 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='MCP-test-',dir=base) as tmp:
         home=Path(tmp)
         exe=build(home)
+        run(exe,session=True)
         run(exe,True)
         run(exe)

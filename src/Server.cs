@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.7.0.0")]
-[assembly:AssemblyFileVersion("1.7.0.0")]
+[assembly:AssemblyVersion("1.8.0.0")]
+[assembly:AssemblyFileVersion("1.8.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -76,9 +76,26 @@ namespace SkydiveBridge {
     }
  }
  internal class Job {
-    internal volatile bool Cancelled;
-    // A matched native receipt can disambiguate an idle panel between actions.
-    internal volatile string NativeState;
+    readonly object signal=new object();
+    volatile bool cancelled;
+    volatile string nativeState;
+    internal bool Cancelled {
+       get{return cancelled;}
+       set{if(value!=cancelled){cancelled=value;Wake();}}
+    }
+    internal string NativeState {
+       get{return nativeState;}
+       set{if(value!=nativeState){nativeState=value;Wake();}}
+    }
+    internal void Wake(){lock(signal)Monitor.PulseAll(signal);}
+    // The same notification wakes the sender's pipe heartbeat and, after
+    // forwarding a matched state, the panel worker's activity check.
+    internal void WaitForChange(string phase,int milliseconds,System.Threading.Tasks.Task completed=null){
+       lock(signal){
+          if(nativeState==phase&&(completed==null?!cancelled:!completed.IsCompleted))
+             Monitor.Wait(signal,milliseconds);
+       }
+    }
     internal Delivery Events;
     internal object Id;
     internal TurnScope Scope;
@@ -89,7 +106,12 @@ namespace SkydiveBridge {
     internal long PreflightMs=-1;
     internal string PreflightState,TargetState;
     internal int MatchedPid;
+    internal readonly long StartedTicks=Stopwatch.GetTimestamp();
+    internal long OriginTicks;
     internal Stopwatch Age=Stopwatch.StartNew();
+    internal long SinceStart(long timestamp){
+       return (timestamp-(OriginTicks>0?OriginTicks:StartedTicks))*1000/Stopwatch.Frequency;
+    }
     internal D Reply(string state,bool ok=false){
        return new D{{"state",state},{"ok",ok},{"id",Token},{"submitted",Submitted},{"draft_possible",InputStarted&&!Submitted},{"verified",ok&&Submitted},{"elapsed_ms",Age.ElapsedMilliseconds},{"retry_safe",!Submitted&&!InputStarted}};
     }
@@ -99,7 +121,7 @@ namespace SkydiveBridge {
     static Job active;
     static bool initialized;
     internal static volatile bool Closing;
-    internal static bool PanelUac,TaskUac,NoUac;
+    internal static bool PanelUac,TaskUac,NoUac,SessionPanel;
     static readonly string[] protocols={"2025-11-25","2025-06-18","2025-03-26","2024-11-05"};
     static void Send(object message){
         lock(printLock){if(!Closing)try{Console.WriteLine(Json.Make(message));Console.Out.Flush();}catch(IOException){Closing=true;}}
@@ -138,7 +160,7 @@ namespace SkydiveBridge {
            var ended=TaskHelper.End(j.Scope);
            result["task_helper_active"]=false;result["helper_exited"]=ended;
         }
-        if(tool=="skydive_run"||tool=="skydive_send")QuickRun.Complete(j,result,tool=="skydive_send"||Runner.Bool(args,"finish_on_success"),Runner.Bool(args,"save_receipt"));
+        if(tool=="skydive_run"||tool=="skydive_send")QuickRun.Complete(j,result,tool=="skydive_send"?!SessionPanel:Runner.Bool(args,"finish_on_success"),Runner.Bool(args,"save_receipt"));
         // Once a completed receipt is visible, the next dispatch must see the
         // released desktop slot. Early questions can still interrupt the wait.
         lock(sync){
@@ -232,7 +254,7 @@ namespace SkydiveBridge {
                 return;
             }
         }catch(ApplicationException ex){Fail(id,-32602,ex.Message);return;}
-        TurnScope scope=TaskUac?TurnScope.Parse(p):null;
+        TurnScope scope=SessionPanel?TurnScope.Connection:TaskUac?TurnScope.Parse(p):null;
         if(scope!=null)TaskHelper.Advance(scope);
         lock(sync){
           if(tool=="skydive_status"){
@@ -272,6 +294,9 @@ namespace SkydiveBridge {
             args=args.Where(a=>a!="--warm-once"&&a!="--notify").ToArray();
         }
         if(args.Length==2&&args[1]=="--no-panel-uac"&&(args[0]=="--stdio"||args[0]=="--status")){NoUac=true;args=args.Take(1).ToArray();}
+        if(args.Length==3&&args[0]=="--stdio"&&args[1]=="--allow-panel-uac"&&args[2]=="--session-panel"){
+            SessionPanel=true;args=args.Take(2).ToArray();
+        }
         if(args.Length==3&&args[2]=="--task-uac"&&args[1]=="--allow-panel-uac"&&(args[0]=="--stdio"||args[0]=="--status")){TaskUac=true;args=args.Take(2).ToArray();}
         if(args.Length==2&&args[1]=="--allow-panel-uac"&&(args[0]=="--status"||args[0]=="--stdio")){PanelUac=true;args=new[]{args[0]};}
         if(args.Length==1&&args[0]=="--status"){Target t;Console.WriteLine(Json.Make(QuickRun.Inspect(false,null,null,out t)));return 0;}

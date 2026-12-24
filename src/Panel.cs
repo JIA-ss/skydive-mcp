@@ -55,8 +55,12 @@ namespace SkydiveBridge {
     internal bool IsFocused {
       get{return root!=IntPtr.Zero&&focus!=IntPtr.Zero&&Native.IsWindowVisible(root)&&Native.GetForegroundWindow()==root&&Native.Pid(root)==pid&&Native.Focus()==focus&&Native.Pid(focus)==pid&&Native.Class(focus)=="InputSiteWindowClass"&&Native.GetAncestor(focus,2)==root;}
     }
-    internal static PanelView Get(){
-      var v=new PanelView();v.pid=Native.ProcessId();if(v.pid==0)return v;
+    // A workflow pins its Skydive process at Prepare. Avoid rediscovering
+    // every process for each editor sample. Submission checks uniqueness again.
+    internal static PanelView Get(int knownPid=0){
+      var v=new PanelView();
+      v.pid=knownPid==0?Native.ProcessId():Native.IsSkydive(knownPid)?knownPid:0;
+      if(v.pid==0)return v;
       var a=Native.Windows().Where(h=>Native.Pid(h)==v.pid&&Native.IsWindowVisible(h)).ToList();
       var overlays=a.Where(h=>Native.Class(h)=="OpenAI.Skydive.Overlay").Where(h=>{Native.Rect r;Native.GetWindowRect(h,out r);return r.W>=185&&r.W<=1300&&r.H>=40&&r.H<=680;}).ToList();
       if(overlays.Count==1){

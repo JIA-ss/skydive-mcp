@@ -4,11 +4,11 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.7.0
+## v1.8.0
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.7.0/skydive-mcp-1.7.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.7.0) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.8.0/skydive-mcp-1.8.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.8.0) · [Windows 使用说明](RESIDENT.md)
 
-Windows 新增常驻预热、按目标连续执行、任务收件箱和可选的本机通知。升级已有异步调用时，请显式传入 `wait_ms=0` 以保留立即返回编号的行为。macOS 沿用原有前台校验和异步调用方式。
+Windows 版可以在同一个 MCP 连接内复用面板助手。编辑器就绪后立即核对并发送，任务库发生变化时唤醒回执检查。升级已有异步调用时，请显式传入 `wait_ms=0` 以保留立即返回编号的行为。macOS 沿用原有前台校验和异步调用方式。
 
 ## 从源码运行
 
@@ -19,7 +19,7 @@ Windows 新增常驻预热、按目标连续执行、任务收件箱和可选的
 | Windows x64，.NET Framework 4.8 | PowerShell 执行 `./build.ps1` | `python -I -B skydive_mcp.py` |
 | macOS 26+，Xcode 命令行工具 | `make` | `python3 -I -B skydive_mcp.py` |
 
-在 MCP 客户端添加名为 `skydive` 的 stdio 服务。命令填写 Python 的绝对路径，参数为 `-I`、`-B` 和本仓库 `skydive_mcp.py` 的绝对路径，每项一个参数。Windows 也可直接使用 `dist/SkydiveMCP.exe`，参数为 `--stdio` 和 `--allow-panel-uac`。需要禁止弹出提权请求时改为 `--stdio --no-panel-uac`。需要预热和本机通知时，在 EXE 的参数末尾加上 `--warm-once` 和 `--notify`。仅面板助手按次请求 UAC，主客户端使用普通权限。macOS 需要辅助功能权限，目标窗口应处于前台。
+在 MCP 客户端添加名为 `skydive` 的 stdio 服务。命令填写 Python 的绝对路径，参数为 `-I`、`-B` 和本仓库 `skydive_mcp.py` 的绝对路径，每项一个参数。Windows 也可直接使用 `dist/SkydiveMCP.exe`，参数为 `--stdio` 和 `--allow-panel-uac`。需要禁止弹出提权请求时改为 `--stdio --no-panel-uac`。需要预热和本机通知时，在 EXE 的参数末尾加上 `--warm-once` 和 `--notify`。主客户端使用普通权限。单用户、单连接下需要连续派发时，可给 EXE 追加 `--session-panel`，按需获准的面板助手在连接内复用，空闲五分钟后退出。默认仍逐次申请。macOS 需要辅助功能权限，目标窗口应处于前台。
 
 可将 [通用技能目录](skills/skydive) 链接到客户端的技能目录。重新加载工具后先用 `skydive_status` 检查。保留的 [Windows 上游文档](README.windows-upstream.md) 和安装器仅作历史参考，其预编译包不含本仓库的异步接口。请使用上述构建方式。
 

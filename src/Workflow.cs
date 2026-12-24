@@ -128,23 +128,26 @@ namespace SkydiveBridge {
  }
  internal static class Workflow {
     internal static D Execute(Job job,Requested req,IEndpoint ep,Func<bool> valid,Func<bool> observed){
-       long sentAt=-1,activeAt=-1;
+       long sentAt=-1,activeAt=-1,preparedAt=-1,stagedAt=-1,prepareStart=-1,posted=0,busy=0;
        string mode="start";bool observedActive=false,receipt=false,stopAttempt=false,confirmed=false,cleared=false;
        string state=null;bool ok=false;
        try{
           if(!valid())state="target_unavailable";
           else if(observed())state="precondition_already_matches";
           else if(job.Cancelled)state="cancelled_before_send";
-          if(state==null){mode="prepare";state=ep.Prepare();}
+          if(state==null){
+             mode="prepare";prepareStart=job.Age.ElapsedMilliseconds;
+             state=ep.Prepare();preparedAt=job.Age.ElapsedMilliseconds;
+          }
           if(state==null&&(job.Cancelled||!valid()))state="cancelled_before_send";
           if(state==null){
             mode="stage";job.InputStarted=true;
-            state=ep.Stage(req.Prompt());
+            state=ep.Stage(req.Prompt());stagedAt=job.Age.ElapsedMilliseconds;
             if(state==null&&(!valid()||job.Cancelled||observed()))state="target_or_request_changed";
           }
           if(state==null){
             mode="submit";job.Submitted=true;
-            ep.Submit();sentAt=job.Age.ElapsedMilliseconds;
+            ep.Submit();posted=Stopwatch.GetTimestamp();sentAt=job.Age.ElapsedMilliseconds;
             mode="wait";var deadline=Stopwatch.StartNew();
             long seenAt=-1,idleAt=-1,errorAt=-1;
             while(deadline.ElapsedMilliseconds<req.Timeout*1000){
@@ -160,17 +163,18 @@ namespace SkydiveBridge {
                  idleAt=-1;
                  if(errorAt<0)errorAt=deadline.ElapsedMilliseconds;
                  if(deadline.ElapsedMilliseconds-errorAt>=3000){state="connection_error";break;}
-                 Thread.Sleep(175);continue;
+                 job.WaitForChange(phase,175);continue;
               }
               errorAt=-1;
-              if(activity=="working"){if(!observedActive)activeAt=job.Age.ElapsedMilliseconds;observedActive=true;idleAt=-1;if(req.CancelTrial){state="cancelling_test";break;}}
+              if(activity=="working"){if(!observedActive){activeAt=job.Age.ElapsedMilliseconds;busy=Stopwatch.GetTimestamp();}observedActive=true;idleAt=-1;if(req.CancelTrial){state="cancelling_test";break;}}
               // An idle panel between steps does not end a matched running task.
               // While waiting for a match, allow the local task store to catch up.
-              if(phase=="pending"){idleAt=-1;Thread.Sleep(175);continue;}
+              int interval=!observedActive&&req.Tag!=null&&deadline.ElapsedMilliseconds<450?32:175;
+              if(phase=="pending"){idleAt=-1;job.WaitForChange(phase,interval);continue;}
               if(!receipt&&observed()){receipt=true;seenAt=deadline.ElapsedMilliseconds;}
               if((observedActive||ended||req.Demo&&receipt)&&(activity=="idle"||activity=="hidden")){
                  if(idleAt<0)idleAt=deadline.ElapsedMilliseconds;
-                 int quiet=req.DraftOnly?2300:ended?175:req.Tag!=null?2300:720;
+                 int quiet=req.DraftOnly?2300:ended?45:req.Tag!=null?2300:720;
                  if(deadline.ElapsedMilliseconds-idleAt>=quiet&&phase==job.NativeState&&!job.Cancelled){
                     ok=receipt&&observedActive&&observed();
                     state=ok?"verified":req.DraftOnly?"review_required":"idle_unverified";break;
@@ -179,7 +183,7 @@ namespace SkydiveBridge {
               if(receipt&&req.Demo&&activity=="hidden"&&deadline.ElapsedMilliseconds-seenAt>1650){
                   state="receipt_without_idle";break;
               }
-              Thread.Sleep(175);
+              job.WaitForChange(phase,ended&&!req.DraftOnly?45:interval);
             }
             if(state==null)state="timed_out";
           }
@@ -203,8 +207,17 @@ namespace SkydiveBridge {
        }
        if(req.CancelTrial&&confirmed){Thread.Sleep(9000);receipt=observed();if(!receipt&&valid())state="cancelled";}
        D report=job.Reply(state??"unknown",ok);if(req.CancelTrial&&confirmed&&!receipt&&state=="cancelled"){report["ok"]=true;report["cancelled"]=true;}
-       if(sentAt>=0)report["worker_submit_ms"]=sentAt;
-       if(activeAt>=0)report["worker_busy_ms"]=activeAt;
+       if(preparedAt>=0)report["prepare_ms"]=preparedAt-prepareStart;
+       if(stagedAt>=0)report["stage_ms"]=stagedAt-preparedAt;
+       if(sentAt>=0){
+          report["worker_submit_ms"]=sentAt;
+          report["dispatch_ms"]=job.SinceStart(posted);
+          report["confirm_ms"]=sentAt-stagedAt;
+       }
+       if(activeAt>=0){
+          report["worker_busy_ms"]=activeAt;
+          report["busy_ms"]=job.SinceStart(busy);
+       }
        report["phase"]=mode;report["observed_busy"]=observedActive;report["proof"]=receipt;
        report["stop_attempted"]=stopAttempt;report["confirmed_stopped"]=confirmed;report["own_draft_cleared"]=cleared;
        report["retry_safe"]=!job.Submitted&&!job.InputStarted;

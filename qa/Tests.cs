@@ -93,6 +93,16 @@ namespace SkydiveBridge {
        fields["constraints"]="输入密码";Rejected("sensitive constraint rejected",fields);
        fields["constraints"]="只读";fields["done_when"]=new string('x',121);Rejected("completion limit",fields);
        fields["done_when"]="x\rY";Rejected("completion single line",fields);
+       var changed=new Job{NativeState="pending"};
+       var signalTimer=Stopwatch.StartNew();
+       var transition=new Thread(new ThreadStart(delegate{Thread.Sleep(40);changed.NativeState="question";}));
+       transition.Start();
+       changed.WaitForChange("pending",3000);
+       Check("question wakes activity before timer",changed.NativeState=="question"&&signalTimer.ElapsedMilliseconds<1500);
+       transition.Join();
+       signalTimer.Restart();
+       changed.WaitForChange("pending",3000);
+       Check("state change before wait cannot be lost",signalTimer.ElapsedMilliseconds<1500);
        var helper=new Job();
        using(var signal=new ManualResetEvent(false)){
           Check("native state across panel pipe",Assistant.ApplyHeartbeat(Assistant.Heartbeat(false,false,"pending"),helper,signal)&&helper.NativeState=="pending"&&!signal.WaitOne(0));

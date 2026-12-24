@@ -10,6 +10,9 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 namespace SkydiveBridge {
  // Scope comes only from the transport. Tool arguments never set a thread or a turn.
  internal sealed class TurnScope {
+    // The optional connection scope is private to this stdio process. No caller
+    // argument or transport-supplied identifier can select it.
+    internal static readonly TurnScope Connection=new TurnScope(Guid.NewGuid(),Guid.NewGuid());
     internal readonly string ThreadId,TurnId;
     internal string Key {get{return ThreadId+"/"+TurnId;}}
     TurnScope(Guid thread,Guid turn){ThreadId=thread.ToString("D");TurnId=turn.ToString("D");}

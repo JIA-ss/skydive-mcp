@@ -16,11 +16,13 @@ namespace SkydiveBridge {
        Resident.Describe(reply);
        if(title!=null)target=FindTarget(reply,title);
        reply["task_uac_enabled"]=Server.TaskUac;reply["no_uac"]=Server.NoUac;
-       reply["turn_identified"]=scope!=null;
+       reply["turn_identified"]=scope!=null&&scope!=TurnScope.Connection;
+       reply["session_panel_enabled"]=Server.SessionPanel;
+       if(Server.SessionPanel)reply["panel_idle_sec"]=TaskHelper.SessionIdleSeconds;
        reply["task_helper_active"]=TaskHelper.Active(scope);
        reply["task_monitor_available"]=false;
-       if(scope!=null)try{reply["task_monitor_available"]=scope.PathForThread()!=null;}catch{}
-       if(true.Equals(reply["task_helper_active"])&&Json.Str(reply,"state")=="uac_on_demand")reply["state"]="uac_task_active";
+       if(scope!=null&&scope!=TurnScope.Connection)try{reply["task_monitor_available"]=scope.PathForThread()!=null;}catch{}
+       if(true.Equals(reply["task_helper_active"])&&Json.Str(reply,"state")=="uac_on_demand")reply["state"]=Server.SessionPanel?"panel_session_active":"uac_task_active";
        return reply;
     }
 
@@ -36,7 +38,7 @@ namespace SkydiveBridge {
           if(target==null)throw new ApplicationException(job.TargetState);
           job.MatchedPid=target.Pid;
           if(!true.Equals(status["can_request"]))throw new ApplicationException(job.PreflightState);
-          if(!allowUac&&(job.PreflightState=="uac_on_demand"||job.PreflightState=="uac_task_active"))
+          if(!allowUac&&(job.PreflightState=="uac_on_demand"||job.PreflightState=="uac_task_active"||job.PreflightState=="panel_session_active"))
              throw new ApplicationException("integrity_mismatch");
           if(job.Cancelled)throw new ApplicationException("cancelled_before_send");
           request.Pid=target.Pid;

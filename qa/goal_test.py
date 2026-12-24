@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.7.0"
+    assert init["serverInfo"]["version"] == "1.8.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -95,6 +95,7 @@ def exercise(p, db, tmp):
     verified = c.tool(3)
     assert verified["next_action"] == "done" and verified["verified"] and verified["finished"]
     assert verified["reply_text"] == "found" and verified["job_id"] == first["id"]
+    assert 0 <= verified["dispatch_ms"] <= verified["busy_ms"] < verified["reply_ms"] <= verified["wall_ms"]
     assert all("inspect" not in i["message"] for i in c.progress)
     print("PASS single send across >15s, intermediate idle, busy lock, per-job snapshot and verified result")
 

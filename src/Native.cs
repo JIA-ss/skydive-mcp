@@ -52,7 +52,11 @@ namespace SkydiveBridge {
     internal static bool ActiveDesktop(){
         IntPtr h=GetForegroundWindow();
         if(h==IntPtr.Zero)return false;
-        try{string n=Process.GetProcessById(Pid(h)).ProcessName;return !n.Equals("LockApp",StringComparison.OrdinalIgnoreCase)&&!n.Equals("LogonUI",StringComparison.OrdinalIgnoreCase);}
+        try{
+           string n=BinName(Pid(h));
+           return !String.IsNullOrEmpty(n)&&!n.Equals("LockApp.exe",StringComparison.OrdinalIgnoreCase)&&
+                  !n.Equals("LogonUI.exe",StringComparison.OrdinalIgnoreCase)&&!n.Equals("consent.exe",StringComparison.OrdinalIgnoreCase);
+        }
         catch {return false;}
     }
     [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
