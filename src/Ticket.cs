@@ -20,9 +20,7 @@ internal sealed class Ticket {
         using(var h=SHA256.Create())return Convert.ToBase64String(h.ComputeHash(new UTF8Encoding(false,true).GetBytes(text)));
     }
     internal static string Contract(string tag) {
-        return " 需要补充信息时停止，用任务标题「ASK 简短问题 "+tag+
-            "」提问。成功用「OK 简短结果 "+tag+"」，失败用「NO 简短原因 "+tag+
-            "」。替换中间的文字，保留前后标记和空格，不含括号。不在应用中输入回复，不含敏感信息。";
+        return " 任务标题格式「OK 简短结果 "+tag+"」。缺信息就停，用 ASK 替代 OK 并写简短问题。失败用 NO 和简短原因。保留空格和末尾标记，勿含括号或敏感信息，勿将回执输入应用。";
     }
     internal TaskRow Match(IEnumerable<TaskRow> rows) {
         var hits=rows.Where(r=>r.id>Before && r.request!=null && Hash(r.request)==RequestHash).ToArray();

@@ -18,7 +18,7 @@ namespace SkydiveBridge {
         if(tool!="skydive_run"&&tool!="skydive_send")return job.Reply("unsupported_fixture");
         var q=Requested.Parse(tool,args);
         var ep=new GoalFixture(job,q);
-        job.Events.Arm(q);
+        job.Events.Arm(q,text=>File.Exists("visible.txt")&&File.ReadAllText("visible.txt")==text);
         return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
     }
     public string Prepare(){return null;}

@@ -24,6 +24,7 @@ internal sealed class TaskStore : IDisposable {
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_column_bytes(IntPtr stmt,int i);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_bind_int64(IntPtr stmt,int i,long value);
     [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_bind_text(IntPtr stmt,int i,byte[] value,int size,IntPtr destructor);
+    [DllImport(Lib,CallingConvention=CallingConvention.Cdecl)] static extern int sqlite3_bind_double(IntPtr stmt,int i,double value);
     static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
     internal readonly string Profile;
     IntPtr db;
@@ -80,6 +81,32 @@ internal sealed class TaskStore : IDisposable {
             return sqlite3_column_int64(s,0);
         } finally { sqlite3_finalize(s); }
     }
+    // The activity feed is optional. Only aggregate counts leave SQLite.
+    // A single command may have several results, and none proves UI success.
+    internal bool Activity(TaskRow row,out int commands,out int results) {
+        commands=results=0;
+        if(row==null || row.id<=0 || !(row.created>0))return false;
+        IntPtr stmt=IntPtr.Zero;
+        try {
+            Check(sqlite3_busy_timeout(db,10));
+            stmt=Prepare(@"SELECT count(CASE WHEN kind='command' THEN 1 END),
+                                  count(CASE WHEN kind='command_result' THEN 1 END)
+                FROM history_items
+                WHERE created>=?1 AND kind IN ('command','command_result')
+                AND CASE WHEN length(record)<=1048576 AND json_valid(CAST(record AS TEXT))
+                    THEN json_type(CAST(record AS TEXT),'$.task_ids')='array'
+                    AND EXISTS (SELECT 1 FROM json_each(CAST(record AS TEXT),'$.task_ids') AS task
+                                WHERE task.type='integer' AND task.value=?2)
+                    ELSE 0 END");
+            Check(sqlite3_bind_double(stmt,1,row.created));
+            Check(sqlite3_bind_int64(stmt,2,row.id));
+            if(sqlite3_step(stmt)!=100)return false;
+            commands=checked((int)sqlite3_column_int64(stmt,0));
+            results=checked((int)sqlite3_column_int64(stmt,1));
+            return true;
+        }catch{return false;}
+        finally{if(stmt!=IntPtr.Zero)sqlite3_finalize(stmt);}
+    }
     internal List<TaskRow> Read(Ticket ticket) {
         if(ticket.Profile!=Profile || Scalar("PRAGMA user_version")!=4 || ticket.Before>HighWater()) throw new IOException("任务库已更换或回退。");
         var list=new List<TaskRow>();
@@ -109,6 +136,7 @@ internal sealed class TaskStore : IDisposable {
 
 internal sealed class TaskRow {
     public long id { get;set; }
+    public double created { get;set; }
     public string submission_id { get;set; }
     public string title { get;set; }
     public string request { get;set; }

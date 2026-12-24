@@ -113,7 +113,7 @@ namespace SkydiveBridge {
        if(id==0&&!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
        var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
-       if(!q.Demo&&job.Events!=null)job.Events.Arm(q);
+       if(!q.Demo&&job.Events!=null)job.Events.Arm(q,target.VisibleMarker);
        long armed=job.Age.ElapsedMilliseconds;
        if(id==0&&!q.Demo)return job.Reply("skydive_not_running");
        if(id!=0&&!Native.Compatible(id)&&!elevated)return job.Reply("integrity_mismatch");

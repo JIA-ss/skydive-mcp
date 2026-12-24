@@ -50,12 +50,14 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.8.0"
+    assert init["serverInfo"]["version"] == "1.9.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
     for key in ("skydive_send", "skydive_run"):
         assert {"constraints", "done_when"} <= set(schema[key]["properties"])
+    assert "after_progress" in schema["skydive_result"]["properties"]
+    assert schema["skydive_send"]["properties"]["instruction"]["maxLength"] == 800
     base = dict(window_title="Fixture", target_pid=1, done_when="看见标记", constraints="只读")
     log = tmp / "submissions.jsonl"
 
@@ -72,19 +74,70 @@ def exercise(p, db, tmp):
 
     def publish(i, task, state, title="", reason=None):
         row = dict(id=i, request=task["prompt"], submission_id=task.setdefault("sid", str(uuid.uuid4())),
-                   title=title+" "+task["tag"], source="typed", state=state, reason=reason)
+                   title=title+" "+task["tag"], created=1000.5, source="typed", state=state, reason=reason)
         db.execute("INSERT OR REPLACE INTO tasks(id,record) VALUES(?,?)",
                    (i, json.dumps(row, ensure_ascii=False).encode()))
         db.commit()
 
     assert init["serverInfo"]["name"] == "skydive-mcp"
     assert "background" in schema["skydive_self_test"]["properties"]
-    c.call(3, "send", instruction="read and inspect", expected_text="Marker", **base)
+    c.call(3, "send", instruction="read and inspect", expected_text="Marker", progress_markers=["phase-A", "phase-B"], **base)
     first = submitted(1)
     assert all(s in first["prompt"] for s in ["只读", "看见标记", "read and inspect"])
     publish(1, first, "running")
     c.call(4, "send", instruction="must not submit", **base)
     assert c.tool(4)["state"] == "busy"
+    # A long-running, already submitted goal should stream updates without
+    # finishing the original call or letting unrelated events advance its cursor.
+    c.call(101, "result", job_id=first["id"], after_progress=0, wait_ms=30000)
+    live = c.tool(101)
+    assert live["progress_state"] == "running" and live["progress_seq"] == 1 and not live["finished"]
+    seq = live["progress_seq"]
+
+    def activity(kind, task_ids, created=1001, raw=None):
+        record = raw if raw is not None else json.dumps(dict(task_ids=task_ids, ciphertext="private-data")).encode()
+        db.execute("INSERT INTO history_items(kind,created,record) VALUES(?,?,?)", (kind, created, record))
+        db.commit()
+
+    activity("command", [1], created=1000)
+    activity("command", [11])
+    activity("command", ["1"])
+    activity("command", [1], raw=b"not json")
+    activity("other", [1])
+    c.call(102, "result", job_id=first["id"], after_progress=seq, wait_ms=400)
+    unchanged = c.tool(102)
+    assert unchanged["progress_seq"] == seq and unchanged.get("native_commands", 0) == 0
+    if "native_commands" in live:
+        c.call(103, "result", job_id=first["id"], after_progress=seq, wait_ms=30000)
+        activity("command", [1, 12])
+        step = c.tool(103)
+        assert step["progress_seq"] > seq and step["native_commands"] == 1 and step["native_results"] == 0
+        assert step["next_action"] == "wait_for_event" and 3 not in c.out and not step["verified"]
+        activity("command_result", [1])
+        c.call(104, "result", job_id=first["id"], after_progress=step["progress_seq"], wait_ms=30000)
+        reply = c.tool(104)
+        assert reply["native_results"] == 1 and reply["native_commands"] == 1
+        assert reply["progress_seq"] > step["progress_seq"] and not reply["finished"]
+        c.call(105, "result", job_id=first["id"], after_progress=seq, wait_ms=30000)
+        assert c.tool(105)["progress_seq"] == reply["progress_seq"]
+        assert "private-data" not in json.dumps([c.progress, step, reply]) and first["tag"] not in str(c.progress)
+        print("PASS task-scoped live counts, cursor wake, privacy, no duplicate dispatch")
+    else:
+        print("No native SQLite JSON support, using phase updates")
+    # Optional read-only markers run independently of counters and never enter the prompt.
+    assert "phase-" not in first["prompt"]
+    c.call(107, "result", job_id=first["id"])
+    before_marker = c.tool(107)
+    c.call(108, "result", job_id=first["id"], after_progress=before_marker["progress_seq"], wait_ms=30000)
+    (tmp / "visible.txt").write_text("phase-B", encoding="utf-8")
+    seen = c.tool(108)
+    assert seen["seen_markers"] == [2] and 3 not in c.out and not seen["verified"]
+    c.call(109, "result", job_id=first["id"], after_progress=seen["progress_seq"], wait_ms=30000)
+    (tmp / "visible.txt").write_text("phase-A", encoding="utf-8")
+    seen_again = c.tool(109)
+    assert seen_again["seen_markers"] == [2, 1] and "phase-" not in str([seen_again, c.progress])
+    assert seen_again["next_action"] == "wait_for_event" and not seen_again["finished"]
+    print("PASS optional markers in observation order, no leaked text or premature completion")
     time.sleep(15.5)
     c.call(5, "result", job_id=first["id"])
     progress = c.tool(5)
@@ -94,6 +147,17 @@ def exercise(p, db, tmp):
     publish(1, first, "done", "OK found")
     verified = c.tool(3)
     assert verified["next_action"] == "done" and verified["verified"] and verified["finished"]
+    assert verified["progress_state"] == "verified" and verified["progress_seq"] > seq
+    c.call(106, "result", job_id=first["id"], after_progress=verified["progress_seq"], wait_ms=30000)
+    assert c.tool(106)["next_action"] == "done"
+    db.execute("DROP TABLE history_items")
+    db.commit()
+    assert verified["seen_markers"] == [2, 1]
+    notifications = [n for n in c.progress if n["progressToken"] == 3]
+    assert [n["progress"] for n in notifications] == list(range(1, len(notifications)+1))
+    assert any("界面标记" in n["message"] for n in notifications)
+    if "native_commands" in live:
+        assert any("1 条命令" in n["message"] for n in notifications)
     assert verified["reply_text"] == "found" and verified["job_id"] == first["id"]
     assert 0 <= verified["dispatch_ms"] <= verified["busy_ms"] < verified["reply_ms"] <= verified["wall_ms"]
     assert all("inspect" not in i["message"] for i in c.progress)
@@ -104,11 +168,11 @@ def exercise(p, db, tmp):
     assert ack.get("next_action") == "wait_for_event" and not ack["retry_safe"], ack
     task = submitted(2)
     assert ack["job_id"] == task["id"]
-    c.call(7, "result", job_id=task["id"], wait_ms=30000)
+    c.call(7, "result", job_id=task["id"], wait_ms=30000, after_progress=ack["progress_seq"])
     publish(2, task, "running", "ASK 选择哪个？")
     answer = c.tool(7)
     assert answer["next_action"] == "ask_user" and answer["reply_text"] == "选择哪个？"
-    assert not answer["ok"] and not answer["verified"]
+    assert not answer["ok"] and not answer["verified"] and answer["progress_state"] == "question"
     time.sleep(.6)
     c.call(8, "result", job_id=task["id"])
     again = c.tool(8)
@@ -162,6 +226,9 @@ def exercise(p, db, tmp):
     c.call(17, "result", job_id=task["id"], wait_ms=30000)
     late = c.tool(17)
     assert late["reply_text"] == "late" and late["next_action"] == "inspect" and not late["verified"]
+    c.call(18, "send", instruction="a"*800, constraints="b"*160, done_when="c"*160, window_title="Fixture", target_pid=1)
+    refused = c.tool(18)
+    assert refused["state"] == "instruction_too_long" and not refused["submitted"]
     assert len(log.read_bytes().splitlines()) == 7
     print("PASS finite wait preserves native timeout, late reply cannot upgrade a timed-out goal")
 
@@ -172,6 +239,7 @@ def run():
         db = sqlite3.connect(tmp / "primary.sqlite3")
         try:
             db.executescript("PRAGMA journal_mode=WAL;PRAGMA user_version=4;"
+                             "CREATE TABLE history_items(kind TEXT,created REAL,record BLOB);"
                              "CREATE TABLE tasks(id INTEGER PRIMARY KEY,record BLOB);")
             with subprocess.Popen([EXE, "--stdio"], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW) as p:

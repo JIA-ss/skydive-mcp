@@ -4,11 +4,11 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.8.0
+## v1.9.0
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.8.0/skydive-mcp-1.8.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.8.0) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.9.0/skydive-mcp-1.9.0-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.9.0) · [Windows 使用说明](RESIDENT.md)
 
-Windows 版可以在同一个 MCP 连接内复用面板助手。编辑器就绪后立即核对并发送，任务库发生变化时唤醒回执检查。升级已有异步调用时，请显式传入 `wait_ms=0` 以保留立即返回编号的行为。macOS 沿用原有前台校验和异步调用方式。
+Windows 支持把同一窗口内的完整目标、输入和停止条件一次交给 Skydive。桥接在原生操作期间推送进度，支持按任务编号等待变化，也能按需观察指定界面标记。面板助手可在同一 MCP 连接内复用。macOS 沿用原有前台校验和异步调用方式。
 
 ## 从源码运行
 
@@ -27,7 +27,7 @@ Windows 版可以在同一个 MCP 连接内复用面板助手。编辑器就绪�
 
 1. 调用 `skydive_status`，传入完整的 `window_title`。核对 `can_request`、`result_store`、`target_state=matched` 和 `target_pid`。Windows 的 `uac_on_demand` 表示需要本机用户确认。
 2. 用 `skydive_send` 一次说明一个窗口内的完整目标，传入相同标题、单行 `instruction` 和已核对的 `target_pid`。已知操作将新增的可见控件文字时可另传 `expected_text`。兼容只传准确标题和 `expected_text` 的旧调用。
-3. Windows 支持用 `constraints` 说明操作限制，用 `done_when` 说明停止条件。默认等待事件，按 `next_action` 处理。需要异步时传 `wait_ms=0`，保留 `job_id` 后用 `skydive_result(job_id, wait_ms=30000)` 等待原任务。Windows 的 `skydive_run` 另支持未保存草稿、按标题定位和导出工作进程回执。
+3. Windows 支持用 `constraints` 说明操作限制，用 `done_when` 说明停止条件。默认等待事件，按 `next_action` 处理。需要跟进中间进度时传 `wait_ms=0`，用 `skydive_result(job_id, after_progress=progress_seq, wait_ms=30000)` 等待原任务的新状态。Windows 的 `skydive_run` 另支持未保存草稿、按标题定位和导出工作进程回执。
 4. macOS 的 `skydive_send` 在派发后返回编号。保持连接，用 `skydive_result` 查原编号，需要同步等待时用 `skydive_run`。
 5. 提问时立即转告用户，接管时停止操作。超时或断线后先核对原任务，禁止盲目重发。Windows 可用 `skydive_inbox` 找回编号、`skydive_stop` 请求取消。macOS 使用 Skydive 自带的 Stop。
 

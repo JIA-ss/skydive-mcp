@@ -31,7 +31,7 @@ namespace SkydiveBridge {
     }
  }
  internal static class Resident {
-    internal const string Version="1.8.0";
+    internal const string Version="1.9.0";
     internal static bool Notify,Warm;
     static volatile string startup="disabled";
     // A session-local marker lives until the last eager MCP connection exits.
@@ -54,6 +54,8 @@ namespace SkydiveBridge {
         string issue=Blocker(pid);
         result["ui_access"]=pid!=0&&issue==null;
         result["warm_state"]=startup;result["local_notifications"]=Notify;
+        result["progress_supported"]=true;
+        result["goal_limit"]=Requested.GoalLimit;result["prompt_limit"]=Requested.PromptLimit;
         result["async_supported"]=true;result["goal_supported"]=true;result["send_wait"]="event";
         result["result_store"]=Delivery.StoreAvailable();
         if(issue!=null||false.Equals(result["result_store"])){

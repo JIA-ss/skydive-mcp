@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.8.0
+# Windows 常驻桥接 1.9.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -17,11 +17,22 @@
 ## 派发和回读
 
 1. 先用 `skydive_status(window_title)` 核对完整标题、唯一可见窗口、`target_pid` 和可用性。`goal_supported=true`、`send_wait=event` 表示支持下述流程。面板已就绪时保留现有会话。
-2. 一次 `skydive_send` 传入 `window_title`、已核对的 `target_pid` 和 `instruction`。目标写在一行内，最多 400 字符。可选的 `constraints` 和 `done_when` 各限 120 字符，分别描述限制和完成条件。连同标题、安全要求和回执标记，最终指令上限 1024 个 UTF-16 代码单元。超限在派发前拒绝。仅填未保存的表单时用 `skydive_run` 和 `draft_only=true`。
+2. 一次 `skydive_send` 传入 `window_title`、已核对的 `target_pid` 和 `instruction`。目标写在一行内，最多 800 个 UTF-16 代码单元。可选的 `constraints` 和 `done_when` 各限 160 个单元，分别描述限制和完成条件。连同标题、安全要求和回执标记，最终指令上限 1024 个 UTF-16 代码单元。超限在派发前拒绝。仅填未保存的表单时用 `skydive_run` 和 `draft_only=true`。
 3. 默认省略 `wait_ms`。Skydive 在同一窗口连续操作，桥接跟踪同一个任务，提问、接管、失败、持续连接错误、超时或结束时返回。已匹配任务仍在运行时，面板暂时空闲不会结束等待。原生执行时限 `timeout_sec` 默认为 90 秒，未保存草稿为 115 秒，可设 10 到 120 秒。权限、准备和收尾时间另计。
-4. 需要并行做其他工作时用 `wait_ms=0` 立即拿编号，之后只查同一 `job_id`。用 `skydive_result(job_id, wait_ms=30000)` 等待事件，省略等待参数则读快照。显式等待范围为 0 到 45000 毫秒，不改变任务时限。用 `skydive_stop` 请求取消本连接的活动任务，再核实结果。工具调用中断时先查 `skydive_inbox` 和原任务，不重复派发。
+4. 需要中途获得进度或并行做其他工作时用 `wait_ms=0` 立即拿编号，之后只查同一 `job_id`。用 `skydive_result(job_id, wait_ms=30000)` 等待事件，省略等待参数则读快照。显式等待范围为 0 到 45000 毫秒，不改变任务时限。用 `skydive_stop` 请求取消本连接的活动任务，再核实结果。工具调用中断时先查 `skydive_inbox` 和原任务，不重复派发。
 
 例如，在已核对的练习窗口内查找项目，可以把 `instruction` 写成“查找 A12 并查看详情”，`constraints` 写成“只读，不修改任何字段”，`done_when` 写成“详情页显示 A12 后停在该页”。Skydive 自行判断中间步骤。若预先知道目标窗口会新出现的完整控件文字，可另传 `expected_text` 做独立核验。
+
+### 不中断操作的进度反馈
+
+当 `skydive_status` 返回 `progress_supported=true` 时，选择以下方式之一。两者都只派发一次。进度消息不要求 Skydive 暂停操作，也不会续期或改变原生任务时限。
+
+- 常规任务直接等待。若 MCP 宿主提供 `_meta.progressToken`，桥接在调用期间通过 `notifications/progress` 推送阶段和计数。宿主可能仅在界面显示这些消息。
+- 需要模型中途获知状态时，用 `skydive_send(..., wait_ms=0)` 取得 `job_id` 和 `progress_seq`。保持同一连接，用 `skydive_result(job_id, after_progress=progress_seq, wait_ms=30000)` 等新进度。已有变化时立即返回当前快照，多个变化可合并。没有变化时等待至限时，序号不变。每次只在 `next_action=wait_for_event` 时继续等待，并使用最新的序号。只关心结束、提问或接管时省略 `after_progress`。断线后先按编号核实，未确认的执行不能重发。
+
+`progress_state` 和 `progress_message` 描述派发、运行、核验或终态。`progress_ms` 是桥接观察到本次进度变化时距任务创建的毫秒数。支持本机历史元数据时，`native_commands` 和 `native_results` 是当前任务观察到的命令记录数和结果记录数。两类记录不一定一一对应，也不能换算成完成百分比。缺少对应表、SQLite JSON 支持或可读记录时，阶段反馈、提问和最终回执仍可用。
+
+若已知中间界面会显示哪些非敏感控件，可给 `skydive_send` 或 `skydive_run` 传 `progress_markers=["查询结果","项目详情"]`。最多 5 项，每项为不重复的完整控件文字，最多 100 个 UTF-16 代码单元。普通权限进程在匹配到运行中的任务后，约每 500 毫秒只读检查原目标窗口，命中后只返回 `seen_markers` 序号，第一项为 1。序号按观察顺序累计，控件可能原本就存在，瞬时变化或自绘控件也可能漏检。该选项不改变发送的指令，不参与完成判定。最终核验仍使用 `expected_text`。
 
 ### 如何处理回执
 
@@ -72,4 +83,4 @@ python qa\lifetime.py
 .\dist\SkydiveMCP.exe --status --allow-panel-uac
 ```
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.8.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.9.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

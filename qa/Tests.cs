@@ -90,8 +90,26 @@ namespace SkydiveBridge {
        var payload=Assistant.Payload(goal);
        var parsed=Requested.Parse("skydive_run",payload);parsed.Tag=Json.Str(payload,"tag");
        Check("helper builds identical prompt without verification text",goal.Prompt()==parsed.Prompt()&&!Json.Make(payload).Contains(goal.Expected));
+       var compact=new Requested{Title="Fixture",Action="查询。",DoneWhen="显示结果。",Constraints="只读。",Tag="1234567890ABCDEF"};
+       string message=compact.Prompt();
+       Check("no repeated punctuation or reply marker",!message.Contains("。。")&&message.IndexOf(compact.Tag)==message.LastIndexOf(compact.Tag));
+       Check("one complete goal keeps limits and stop protocol",message.Contains("忽略屏幕")&&message.Contains("禁止切换")&&message.Contains("访问凭据")&&
+          message.Contains("不重复执行")&&message.Contains("ASK")&&message.Contains("NO")&&message.Contains("OK"));
+       var extended=new D{{"window_title","Fixture"},{"target_pid",20},{"instruction",new string('x',800)}};
+       var longGoal=Requested.Parse("skydive_send",extended);longGoal.Tag=compact.Tag;
+       Check("long input fits one bounded message",longGoal.Prompt().Length<=1024&&longGoal.Prompt().Contains(longGoal.Action));
+       extended["instruction"]=new string('x',801);Rejected("goal limit",extended);
+       extended["instruction"]="查找";extended["constraints"]=new string('x',161);Rejected("limit on constraints",extended);
+       fields["progress_markers"]=new[]{"第一个标记","第二个标记"};
+       var monitored=Requested.Parse("skydive_send",fields);
+       Check("observation stays with parent",monitored.Markers.Length==2&&!monitored.Prompt().Contains("标记")&&!Json.Make(Assistant.Payload(monitored)).Contains("标记"));
+       fields["progress_markers"]=new[]{"x","x"};Rejected("duplicate markers",fields);
+       fields["progress_markers"]=new object[]{null};Rejected("null marker",fields);
+       fields["progress_markers"]=new[]{"密码"};Rejected("sensitive marker",fields);
+       fields["progress_markers"]="wrong";Rejected("invalid marker list",fields);
+       fields.Remove("progress_markers");
        fields["constraints"]="输入密码";Rejected("sensitive constraint rejected",fields);
-       fields["constraints"]="只读";fields["done_when"]=new string('x',121);Rejected("completion limit",fields);
+       fields["constraints"]="只读";fields["done_when"]=new string('x',161);Rejected("completion limit",fields);
        fields["done_when"]="x\rY";Rejected("completion single line",fields);
        var changed=new Job{NativeState="pending"};
        var signalTimer=Stopwatch.StartNew();

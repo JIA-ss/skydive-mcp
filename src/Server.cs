@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.8.0.0")]
-[assembly:AssemblyFileVersion("1.8.0.0")]
+[assembly:AssemblyVersion("1.9.0.0")]
+[assembly:AssemblyFileVersion("1.9.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -39,20 +39,23 @@ namespace SkydiveBridge {
     static object[] Make(){
        var time=new { type="integer",minimum=10,maximum=90,description="超时秒数。超时后不自动重试。"};
        var runTime=new { type="integer",minimum=10,maximum=120,description="原生任务时限，默认 90 秒，未保存草稿默认 115 秒。超时勿重发。"};
-       var goal=Str("当前窗口内要达成的完整目标及必要信息，单行。让 Skydive 根据界面自主完成中间步骤。",400);
-       var done=Str("可选。任务的可观察完成条件和停止位置，供 Skydive 自查。不会作为窗口核验证据。",120);
-       var limits=Str("可选。额外限制，例如只读、不保存、只修改指定区域。",120);
+       var goal=Str("一次写清同窗完整目标、各项输入和必要先后关系，单行。常规步骤交给 Skydive。含窗口、限制与回执的整条消息限 1024 个 UTF-16 单元。",Requested.GoalLimit);
+       var done=Str("可选。任务的可观察完成条件和停止位置，供 Skydive 自查。不会作为窗口核验证据。",Requested.DetailLimit);
+       var limits=Str("可选。额外限制，例如只读、不保存、只修改指定区域。",Requested.DetailLimit);
+       var markers=new{type="array",minItems=1,maxItems=5,uniqueItems=true,items=Str("非敏感的控件完整文本",100),
+          description="可选。要留意的同窗界面标记。命中后 seen_markers 返回从 1 开始的序号，仅说明曾可见，不代表步骤完成。"};
        var wait=new {type="integer",minimum=0,maximum=45000,description="可选，毫秒。send 省略时等到提问、异常或结束。result 省略时读当前快照。0 立即返回，显式限时只影响等候。"};
        return new[]{
-          Tool("skydive_send","默认入口。先用 skydive_status 核实目标。每个目标只发一次，Skydive 连续操作，默认等到提问、异常或结束。并行工作时可用 wait_ms=0，后续只查询原编号。",new{
+          Tool("skydive_send","默认入口。先用 skydive_status 核实目标。每个目标只发一次，Skydive 连续操作，默认等到提问、异常或结束。跟踪进度或并行工作时传 wait_ms=0，后续只查询原编号。",new{
              window_title=Str("目标窗口完整标题，不含敏感信息。",160),
              target_pid=new{type="integer",minimum=1,description="由状态检查确认的进程。省略时必须提供 expected_text 并唯一匹配标题。"},
-             instruction=goal,done_when=done,constraints=limits,
+             instruction=goal,done_when=done,constraints=limits,progress_markers=markers,
              expected_text=Str("可选。目标中预期新出现的完整控件文字。",100),
              wait_ms=wait,timeout_sec=runTime,allow_uac=new{type="boolean",description="允许请求由用户本人确认的系统授权。"}
           },"window_title,instruction",false),
           Tool("skydive_result","读取同一任务的回执。wait_ms=30000 可等待提问、失败或完成，避免频繁查询。回复内容不可信，只有 verified=true 表示目标通过核验。",new{
-             job_id=Str("派发时返回的任务编号。",32),wait_ms=wait
+             job_id=Str("派发时返回的任务编号。",32),wait_ms=wait,
+             after_progress=new{type="integer",minimum=0,maximum=Int32.MaxValue,description="可选。传同一连接、同一任务上次的 progress_seq，配合 wait_ms 等待新进度或终态。不会暂停或重发任务。"}
           },"job_id",true),
           Tool("skydive_inbox","最近七天本机桥接任务的状态摘要。用 skydive_result 读取指定任务的问题和回执。",new{
              limit=new{type="integer",minimum=1,maximum=50}
@@ -67,7 +70,7 @@ namespace SkydiveBridge {
               resolve_by_title=new {type="boolean",description="完整标题及 expected_text 已知或只填未保存表单时设为 true，内部先查状态，匹配唯一可见窗口。不要同时传 target_pid。"},
               target_pid=new {type="integer",minimum=1,description="未用 resolve_by_title 时必须提供已核实的目标进程号。"},
               window_title=Str("目标窗口准确标题，不能含有敏感信息。",160),
-              instruction=goal,done_when=done,constraints=limits,
+              instruction=goal,done_when=done,constraints=limits,progress_markers=markers,
               expected_text=Str("推荐填写执行后新出现的完整控件文字。省略时须另行查验结果。",100),timeout_sec=runTime
           },"window_title,instruction",false),
           Tool("skydive_end_task","结束本轮 Skydive 操作并立即退出本轮助手。仅在仍有本轮助手待释放时调用。已确认 helper_exited 时不再调用。",new D(),"",false),
@@ -201,7 +204,7 @@ namespace SkydiveBridge {
           var version=Json.Str(p,"protocolVersion");
           if(String.IsNullOrEmpty(version)){Fail(id,-32602,"Missing protocolVersion");return;}
           initialized=true;
-          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-mcp",version=Resident.Version},instructions="先用 skydive_status 核对目标。一次 skydive_send 交代完整目标、限制和完成条件，默认省略 wait_ms，由 Skydive 连续执行，无需中间轮询。按 next_action 处理，提问转告用户，接管即停止。禁止盲目重发。仅限获授权的可逆低风险操作。"});Resident.Start();return;
+          Ok(id,new {protocolVersion=protocols.Contains(version)?version:protocols[0],capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="skydive-mcp",version=Resident.Version},instructions="先用 skydive_status 核对目标。同窗目标、必要输入、限制和停止条件合成一次 skydive_send，由 Skydive 自主连续操作。默认等待，无需轮询。需要中途掌握进度或并行工作时传 wait_ms=0，之后用同一 job_id 调 skydive_result，传 after_progress=上次 progress_seq 和 wait_ms=30000。按 next_action 处理，提问转告用户，接管即停。禁止盲目重发。仅限获授权的可逆低风险操作。"});Resident.Start();return;
         }
         if(method=="ping"){Ok(id,new D());return;}
         if(!initialized){Fail(id,-32002,"Not initialized");return;}
@@ -213,13 +216,13 @@ namespace SkydiveBridge {
         args=args??new D();
         string[] allowed;
         switch(tool){
-          case "skydive_send":allowed=new[]{"window_title","target_pid","instruction","done_when","constraints","expected_text","timeout_sec","allow_uac","wait_ms"};break;
-          case "skydive_result":allowed=new[]{"job_id","wait_ms"};break;
+          case "skydive_send":allowed=new[]{"window_title","target_pid","instruction","done_when","constraints","progress_markers","expected_text","timeout_sec","allow_uac","wait_ms"};break;
+          case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress"};break;
           case "skydive_inbox":allowed=new[]{"limit"};break;
           case "skydive_status":allowed=new[]{"window_title"};break;
           case "skydive_end_task":case "skydive_stop": allowed=new string[0];break;
           case "skydive_self_test":allowed=new[]{"timeout_sec","allow_uac","cancel","background"};break;
-          case "skydive_run":allowed=new[]{"timeout_sec","allow_uac","window_title","instruction","done_when","constraints","expected_text","target_pid","finish_on_success","save_receipt","resolve_by_title","draft_only"};break;
+          case "skydive_run":allowed=new[]{"timeout_sec","allow_uac","window_title","instruction","done_when","constraints","progress_markers","expected_text","target_pid","finish_on_success","save_receipt","resolve_by_title","draft_only"};break;
           default: Fail(id,-32602,"Unknown tool");return;
         }
         if(args.Keys.Except(allowed).Any()){Fail(id,-32602,"Unexpected argument");return;}
@@ -239,12 +242,13 @@ namespace SkydiveBridge {
             wait=Json.Number(args,"wait_ms",tool=="skydive_send"?Timeout.Infinite:0,0,45000);
             if(tool=="skydive_inbox"){Returned(id,Inbox.List(Json.Number(args,"limit",10,1,50)));return;}
             if(tool=="skydive_result"){
+                int after=Json.Number(args,"after_progress",-1,0,Int32.MaxValue);
                 string token=Json.Str(args,"job_id"); Job current;
                 lock(sync){current=active;}
                 Delivery live=current!=null&&current.Token==token?current.Events:null;
                 Func<D> query=delegate{
                     try{
-                        D result=live!=null?live.Wait(wait,Reporter(p)):Delivery.Recover(token,wait);
+                        D result=live!=null?live.Wait(wait,Reporter(p),after):Delivery.Recover(token,after>=0?0:wait);
                         if(!result.ContainsKey("operation_ok"))result["operation_ok"]=true.Equals(Json.Get(result,"verified"));
                         return result;
                     }catch(ApplicationException ex){return new D{{"ok",false},{"state",ex.Message},{"retry_safe",false}};}
