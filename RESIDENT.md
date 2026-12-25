@@ -1,4 +1,4 @@
-# Windows 常驻桥接 1.13.3
+# Windows 常驻桥接 1.13.4
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
@@ -51,6 +51,8 @@ r = skydive_chain(steps=[
 - 修改档位须用户明确要求并已知用量影响。仅当前台原生 Skydive 设置有对应的可访问下拉列表、已展开且精确可见时，传 `setting`、`value` 和 `confirmed=true` 尝试选择。选项示例为 `action_speed` 的 `fast` 或 `model_speed` 的 `fastest`。传入英文小写标识，也支持按预设的中文名称精确匹配。回执的 `selection_observed` 表示界面已选中，`saved_change_observed` 表示原先可读的配置发生了对应变化。原有保存值相同不能证明切换成功。两者均不能证明服务端实际使用的模型。原生可能隐藏选项或不开放推理配置。没有可验证的控件就停止，不改写偏好文件，不解锁隐藏档位。参阅[官方设置与用量说明](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)。
 
 ### 问答和 T3 唤醒
+
+交互任务首次出现普通问题或问题发生变化时，桥接会报告 `question_confirming=true`。此时保持等待，不提交补充。桥接需要间隔至少 350 毫秒再次读到同一活动提问，才发放新的 `question_id`。问题改写后立即废弃旧编号。如果原生任务在核对期间结束，按结束回执转达问题。一般任务和预热不增加这段等待。
 
 `session_mode="live"` 的普通提问可能保留原生会话。收到 `ask_user` 先转达问题，再检查最新回执。仅在 `question_pending=true`、`steer_ready=true` 且获得明确答复时，调用 `skydive_steer`，除原目标、编号、版本和答复外加上最新 `question_id`。提问变化或结束后旧编号失效。等待答复不会延长原生时限。授权、凭据、安全、付费问题由用户在原生界面处理。
 
@@ -122,6 +124,8 @@ while r["next_action"] == "wait_for_event":
 
 Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接只在提交后 450 毫秒内尝试一次交还焦点。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
 
+- 状态中的 `input_idle` 表示 Windows 已超过 1.5 秒未记录输入，且检查的修饰键和鼠标按钮已松开。应用模拟的输入也可能被计入。该值仅供参考，不能确认用户已让出桌面。
+- 激活目标窗口失败时查看 `activate_ms` 和 `activation_blocked`。激活过程中如果出现新输入，桥接跳过后续切换尝试。回执的 `target_foreground_ms` 记录最近一次提交后首次实测目标窗口位于前台的耗时，单位为毫秒。未观察到时省略。观察过程不会重复激活目标。
 - `focus_handoff` 的 `native` 表示检查时目标已在前台。`shell_return`、`panel_return` 和 `initial_return` 表示 Windows 已接受从系统外壳、原面板或已核对的起始窗口返回目标的请求。起始窗口取自本次激活前，或同一连接最近 15 秒内无新输入的空闲状态检查。仅在提交后 450 毫秒内、确认原窗口及所属进程未变且无新输入时尝试一次。其他窗口不主动抢回焦点。`denied` 表示系统拒绝请求。其他值表示跳过或未能判断。`handoff_ms` 从提交时算起。
 - `focus_trace.transitions` 最多记录 16 次窗口类别和相对任务开始的毫秒数。每 25 毫秒采样，短暂切换可能漏记。用它核对焦点是否回到 `target`。焦点回到目标不代表已输入或点击成功。
 - `focused_editor_hint=true` 表示发送前检测到可写输入框拥有焦点，并提示 Skydive 先确认该框正是目标，再直接输入。该提示只用于符合条件的输入任务，指令空间不足时省略。控件内容不会写入提示。
@@ -181,4 +185,4 @@ python qa\feature_checks.py
 
 唤醒回归使用临时模拟 CLI，验证同回合、跨进程、断开连接和去重。默认的 `feature_checks.py` 只检查正式程序的工具入口、读取与拒绝分支。用户允许占用前台、屏幕共享和消耗用量后，可另行运行 `python qa\feature_checks.py --live`。它会先核实桌面状态，再启动两个临时窗口，通过 MCP 检查标注和控件，逐窗执行并独立核对输入和点击次数。第二个窗口的测试数字只通过第一步备注交接。另可在相同授权下为此命令追加 `--session live` 或 `--session warmup`，用一个新窗口演练原会话问答或短预热。只有预设测试问题、当前提问编号和目标都一致时才补充随机数字。任务提前结束、接管或失焦时检查会停止，不会重发。不会修改速度或推理档位。
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.3`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.4`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

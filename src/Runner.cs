@@ -79,7 +79,7 @@ namespace SkydiveBridge {
     }
     // No activation loop. Capture a possible compositor return window
     // only on the initiating side of the verified panel connection.
-    static bool ActivateTarget(Target target,Job job){
+    static bool ActivateTarget(Target target,Job job,uint? stamp){
        var before=Native.GetForegroundWindow();
        // Keep the original foreground across a verified chain. A previously
        // checked target may already be in front when dispatch begins.
@@ -90,16 +90,21 @@ namespace SkydiveBridge {
            target.Prior=before;target.PriorPid=Native.Pid(before);
        }
        if(before==target.Handle)return true;
-       if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
+       if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
+          !stamp.HasValue||stamp!=Native.InputStamp()||Native.GetForegroundWindow()!=before)return false;
        if(Native.SetForegroundWindow(target.Handle))WaitForChange(before,job,180);
        if(Native.GetForegroundWindow()==before&&!job.Cancelled&&Native.NormalKeys()&&target.ReadyToSend()
           &&Native.IsWindowEnabled(target.Handle)&&Target.TitleMatches(target.Title).SequenceEqual(new[]{target.Handle})){
           // UI Automation targets the exact top-level window, never a field,
           // and only if the first request left the original foreground intact.
-          try{System.Windows.Automation.AutomationElement.FromHandle(target.Handle).SetFocus();}catch{}
+          try{
+             var element=System.Windows.Automation.AutomationElement.FromHandle(target.Handle);
+             if(job.Cancelled||!Native.NormalKeys()||Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=before)return false;
+             element.SetFocus();
+          }catch{}
           WaitForChange(before,job,200);
        }
-       return Native.GetForegroundWindow()==target.Handle&&target.ReadyToSend();
+       return Native.GetForegroundWindow()==target.Handle&&target.ReadyToSend()&&Native.InputStamp()==stamp;
     }
     internal static D Status(bool busy){
        int id=Native.ProcessId();int self=Native.Mine;int dest=Native.Level(id);
@@ -151,7 +156,16 @@ namespace SkydiveBridge {
           if(target.Contains())return job.Reply("precondition_already_matches");
           if(!Native.IsWindowEnabled(target.Handle))return job.Reply("target_dialog_open");
           activateStart=job.Age.ElapsedMilliseconds;
-          if(!ActivateTarget(target,job))return job.Reply("target_not_foreground");
+          var stamp=Native.InputStamp();
+          if(!ActivateTarget(target,job,stamp)){
+             var denied=job.Reply("target_not_foreground");
+             denied["focus_trace"]=trace.Report();
+             denied["activate_ms"]=job.Age.ElapsedMilliseconds-activateStart;
+             denied["activation_blocked"]=job.Cancelled?"cancelled":
+                  !stamp.HasValue||Native.InputStamp()!=stamp||!Native.NormalKeys()?"input_changed":
+                  !target.ReadyToSend()?"target_changed":!Native.IsWindowEnabled(target.Handle)?"dialog":"foreground_denied";
+             return denied;
+          }
           activateMs=job.Age.ElapsedMilliseconds-activateStart;
           if(job.Events!=null){
              q.FocusedEntry=checkEntry&&target.FocusedEntry();

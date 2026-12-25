@@ -477,7 +477,7 @@ namespace SkydiveBridge {
                 (!true.Equals(Json.Get(d,"finished"))||Json.Str(d,"state")=="idle_unverified");
             if(!watching||clock.ElapsedMilliseconds>=ms){
                 if(!true.Equals(d["finished"])){d["state"]="worker_unconfirmed";d["retry_safe"]=false;}
-                d.Remove("can_handoff");d.Remove("can_continue_question");d.Remove("question_pending");d.Remove("question_id");
+                d.Remove("can_handoff");d.Remove("can_continue_question");d.Remove("question_confirming");d.Remove("question_pending");d.Remove("question_id");
                 Sessions.Describe(id,d);
                 if(d.ContainsKey("steer_ready"))d["steer_ready"]=false;
                 Describe(d);

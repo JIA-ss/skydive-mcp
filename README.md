@@ -4,9 +4,11 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.13.3
+## v1.13.4
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.3/skydive-mcp-1.13.3-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.3) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.4/skydive-mcp-1.13.4-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.4) · [Windows 使用说明](RESIDENT.md)
+
+Windows 交互提问会先核对任务是否仍在等待，再给出答复编号。问题发生变化时，旧编号立即失效。已结束的任务仍会传回问题。这个检查只用于交互提问。窗口激活受阻和提交后实际观察到目标回到前台的时间可查任务回执。
 
 Windows 改进了面板提交后的焦点交接。只有系统回到已核对的原窗口、输入状态未变且目标仍然有效时，才会尝试恢复目标焦点。派发前或派发中的取消都会阻止后续唤醒，投递前会再次核对任务状态。当 T3 没有把线程信息传入 MCP 时，Windows 桥接支持在发起任务的终端用 `--prepare-t3` 创建一次性绑定。跨窗口交接请求校验失败后，正确的任务仍可在有效期内继续。调整档位时，回执分别说明是否观察到界面选中和保存值变化。
 

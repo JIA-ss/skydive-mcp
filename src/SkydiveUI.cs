@@ -106,7 +106,7 @@ namespace SkydiveBridge {
     uint? inputStamp;
     long submittedAt;
     string handoff;
-    long handoffMs=-1;
+    long handoffMs=-1,observedMs=-1;
     IntPtr original;
     string draft;
 
@@ -117,6 +117,7 @@ namespace SkydiveBridge {
        result["panel_cleanup"]=cleanup;
        result["panel_expanded"]=Debug.ContainsKey("expanded");
        if(handoff!=null){result["focus_handoff"]=handoff;result["handoff_ms"]=handoffMs;}
+       if(observedMs>=0)result["target_foreground_ms"]=observedMs;
        if(Debug.ContainsKey("last_notice"))result["last_panel_notice"]=Debug["last_notice"];
        if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
        if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
@@ -313,7 +314,7 @@ namespace SkydiveBridge {
        adjusting=null;
        v.Key(13);
        submittedAt=job.Age.ElapsedMilliseconds;
-       inputStamp=Native.InputStamp();handoff=null;
+       inputStamp=Native.InputStamp();handoff=null;observedMs=-1;
        return "submitted";
     }
     string adjusting;
@@ -365,11 +366,20 @@ namespace SkydiveBridge {
     // this job acquired the target. Allow one immediate correction only
     // when the same owner and input sample still match.
     void ObserveHandoff(PanelView v,ViewState s){
-       if(handoff!=null||isTest||target==null||submittedAt==0)return;
+       if(observedMs>=0||isTest||target==null||submittedAt==0)return;
        try{
           var front=Native.GetForegroundWindow();
-          handoffMs=job.Age.ElapsedMilliseconds-submittedAt;
+          long elapsed=job.Age.ElapsedMilliseconds-submittedAt;
+          // Windows can accept activation before switching the foreground.
+          // Observe passively on subsequent panel samples, never retry activation.
+          if(front==target.Handle)observedMs=elapsed;
+          if(handoff!=null)return;
+          handoffMs=elapsed;
           if(front==target.Handle){handoff="native";return;}
+          if(front==IntPtr.Zero){
+             if(elapsed>450||job.Cancelled||s.Voice||s.Error||inputStamp!=Native.InputStamp())handoff="no_foreground";
+             return;
+          }
           bool shell=Native.ShellSurface(front);
           bool initial=target.IsPrior(front);
           if(background||(!shell&&!initial&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
@@ -392,6 +402,7 @@ namespace SkydiveBridge {
              handoff="interrupted";return;
           }
           handoff=Native.SetForegroundWindow(target.Handle)?(shell?"shell_return":initial?"initial_return":"panel_return"):"denied";
+          if(Native.GetForegroundWindow()==target.Handle)observedMs=job.Age.ElapsedMilliseconds-submittedAt;
        }catch{handoff="unknown";}
     }
     public string Activity(){

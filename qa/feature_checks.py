@@ -31,6 +31,7 @@ def check(c, live, session=None):
 
     status = call("status")
     assert status["bridge_version"] == version and status["wake_ticket_supported"]
+    assert isinstance(status["input_idle"], bool)
     print("Bridge", version, "desktop", status["state"], "can_request", status["can_request"])
     prefs = call("preferences")
     assert prefs["state"] in ("read", "unavailable") and not prefs["runtime_confirmed"]
@@ -62,6 +63,9 @@ def check(c, live, session=None):
     status = call("status")
     if not status["can_request"] or not status.get("result_store") or not status.get("ui_access"):
         raise SystemExit("Live checks blocked before opening demo windows: " + status["state"])
+
+    if not status["input_idle"]:
+        raise SystemExit("Live checks paused due to recent input")
 
     def target(item, foreground=False):
         view = call("status", window_title=item["window_title"])
@@ -95,6 +99,8 @@ def check(c, live, session=None):
                               task_note="demo " + str(i+1), timeout_sec=55))
         for step in steps:
             target(step)
+        if not call("status")["input_idle"]:
+            raise SystemExit("Live checks paused before dispatch due to recent input")
         start = time.monotonic()
         if session:
             result = interaction(call, item, session, code, expected, steps[0]["task_note"])
@@ -107,7 +113,8 @@ def check(c, live, session=None):
         for i, receipt in enumerate(receipts):
             job = receipt["job_id"]
             final = call("result", job_id=job, include_timeline=True)
-            print("verified job", job, "dispatch_ms", final.get("dispatch_ms"), "handoff", final.get("focus_handoff"))
+            print("verified job", job, "dispatch_ms", final.get("dispatch_ms"), "handoff", final.get("focus_handoff"),
+                  "target_foreground_ms", final.get("target_foreground_ms"))
             assert final["verified"] and final["finished"]
             assert call("notes", job_id=job)["task_note"] == steps[i]["task_note"]
             step = steps[i]
@@ -149,10 +156,8 @@ def interaction(call, item, mode, code, marker, note):
             if mode == "live":
                 if reply.get("reply_text") != "请输入测试数字" or not reply.get("question_id"):
                     break
-                # A question title can appear just before the native task ends.
-                # Recheck the live question before submitting the fixture answer.
+                # Recheck the stable question token immediately before answering.
                 question = reply["question_id"]
-                time.sleep(.35)
                 reply = call("result", job_id=job)
                 if (reply.get("finished") or not reply.get("steer_ready") or not reply.get("question_pending")
                         or reply.get("question_id") != question):

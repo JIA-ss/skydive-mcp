@@ -264,6 +264,9 @@ namespace SkydiveBridge {
            !Target.SamePrior(h,12,h,13)&&!Target.SamePrior(h,12,other,12)&&!Target.SamePrior(IntPtr.Zero,12,IntPtr.Zero,12));
        Check("fresh preflight matches unchanged input",ForegroundOrigin.Fresh(14999,92,92)&&!ForegroundOrigin.Fresh(15000,92,92)&&
            !ForegroundOrigin.Fresh(4,92,93)&&!ForegroundOrigin.Fresh(4,null,null));
+       Check("idle hint never treats missing, future or held input as quiet",!QuickRun.InputIdle(null,2000,true)&&
+           !QuickRun.InputIdle(2001,2000,true)&&!QuickRun.InputIdle(1,2000,false)&&!QuickRun.InputIdle(500,2000,true));
+       Check("idle hint survives tick rollover",QuickRun.InputIdle(499,2000,true)&&QuickRun.InputIdle(UInt32.MaxValue-999,501,true));
        Check("handoff is limited to an eligible window",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
           !SkydiveUI.MayReturnFocus(false,true,false,22,22,120)&&!SkydiveUI.MayReturnFocus(true,false,false,22,22,120));
        Check("no focus change after local input or interruption",!SkydiveUI.MayReturnFocus(true,true,false,22,23,130)&&

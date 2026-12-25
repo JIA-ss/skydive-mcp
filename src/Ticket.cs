@@ -19,8 +19,10 @@ internal sealed class Ticket {
     internal static string Hash(string text) {
         using(var h=SHA256.Create())return Convert.ToBase64String(h.ComputeHash(new UTF8Encoding(false,true).GetBytes(text)));
     }
-    internal static string Contract(string tag) {
-        return " 任务标题格式「OK 简短结果 "+tag+"」。缺信息就停，用 ASK 替代 OK 并写简短问题。失败用 NO 和简短原因。保留空格和末尾标记，勿含括号或敏感信息，勿将回执输入应用。";
+    internal static string Contract(string tag,bool live=false) {
+        string ask=live?"缺少普通信息时，用 ASK 替代 OK 并写简短问题。保持本任务活动，原地等待补充，等待时禁止操作。授权或安全问题立即停止。":
+            "缺信息就停，用 ASK 替代 OK 并写简短问题。";
+        return " 任务标题格式「OK 简短结果 "+tag+"」。"+ask+"失败用 NO 和简短原因。保留空格和末尾标记，勿含括号或敏感信息，勿将回执输入应用。";
     }
     internal TaskRow Match(IEnumerable<TaskRow> rows) {
         var hits=rows.Where(r=>r.id>Before && r.request!=null && Hash(r.request)==RequestHash).ToArray();

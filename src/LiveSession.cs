@@ -88,6 +88,7 @@ namespace SkydiveBridge {
             if(row.state!="active"||row.hidden||session!=epoch)return;
             if(answered!=null&&row.title=="ASK "+answered+" "+goal.Tag)return;
             answered=null;
+            if(Data.ContainsKey("question_confirming"))return;
             if((state=="ready"||state=="merged")&&revision<MaxChanges&&db.IdleQueue()&&
                 !Stopped(Data)&&!Blocked(job.PanelHint)&&!job.Cancelled&&!Expired()){
                 if(TargetReady())Data["steer_ready"]=true;
@@ -101,6 +102,9 @@ namespace SkydiveBridge {
     }
     string question,answered,answering;
     int questions;
+    long questionAt;
+    // The native title can change to ASK just before the task closes.
+    const int QuestionStableMs=350;
     // Only a still-active, tagged question is answerable without a new job.
     internal bool Question(TaskRow row,string text){
         if(goal.Mode!="live"||invalid||row==null||row.state!="active"||row.hidden||
@@ -109,15 +113,21 @@ namespace SkydiveBridge {
         if(text==answering||text==answered&&question==null)return true;
         if(addition!=null&&state=="accepted"){Invalidate();return false;}
         if(question!=text){
+            ClearQuestion();
             question=text;questions++;
-            Data["question_id"]=Guid.NewGuid().ToString("N");
+            questionAt=job.Age.ElapsedMilliseconds;
+            Data["question_confirming"]=true;
             Data["question_seq"]=questions;
         }
+        if(job.Age.ElapsedMilliseconds-questionAt<QuestionStableMs)return true;
+        Data.Remove("question_confirming");
+        if(!Data.ContainsKey("question_id"))Data["question_id"]=Guid.NewGuid().ToString("N");
         Data["question_pending"]=true;
         return true;
     }
     internal void ClearQuestion(){
         question=null;
+        Data.Remove("question_confirming");
         Data.Remove("question_pending");Data.Remove("question_id");
         Data.Remove("reply_text");
     }
@@ -144,6 +154,7 @@ namespace SkydiveBridge {
         if(Json.Number(args,"revision",-1,0,MaxChanges)!=revision)return Rejected("stale_revision");
         if(Json.Number(args,"target_pid",-1,1,Int32.MaxValue)!=goal.Pid||Json.Str(args,"window_title")!=goal.Title)
             return Rejected("target_changed");
+        if(Data.ContainsKey("question_confirming"))return Rejected("session_not_ready");
         if(question==null?args.ContainsKey("question_id"):Json.Str(args,"question_id")!=Json.Str(Data,"question_id"))
             return Rejected("question_changed");
         string text=Json.Str(args,"instruction");
@@ -172,6 +183,7 @@ namespace SkydiveBridge {
         Data["steer_state"]=state;
     }
     internal void Close(){
+        Data.Remove("question_confirming");
         Data.Remove("steer_blocked");
         Data["steer_ready"]=false;
         if(state=="starting"||state=="ready")Data["steer_state"]=state="closed";
@@ -194,6 +206,7 @@ namespace SkydiveBridge {
             case "unconfirmed":message="补充或会话归属未确认，切勿重发";break;
             default:message="等待原生会话确认";break;
         }
+        if(true.Equals(Json.Get(d,"question_confirming")))message+="，正在确认原生任务是否仍在等待答复";
         if(true.Equals(Json.Get(d,"question_pending")))message+="，等待普通问题答复 "+d["question_seq"];
         if(d.ContainsKey("steer_blocked"))message+="，目标窗口未就绪，暂不可补充";
         return "，"+message+"（"+d["steer_revision"]+"）"+(true.Equals(Json.Get(d,"steer_ready"))?"，可补充":"");

@@ -8,11 +8,19 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 namespace SkydiveBridge {
  // Host-only work. No lookup or file options are forwarded to the UAC assistant.
  internal static class QuickRun {
+    // A coarse hint only. Windows also counts input injected by applications.
+    internal static bool InputIdle(uint? stamp,uint now,bool released){
+       if(!stamp.HasValue||!released)return false;
+       uint gap=unchecked(now-stamp.Value);
+       return gap>1500&&gap<=Int32.MaxValue;
+    }
     // Shared by the read-only status endpoint and the single-call execution path.
     internal static D Inspect(bool busy,TurnScope scope,string title,out Target target){
        target=null;
        var reply=Runner.Status(busy);
        reply["bridge_version"]=Resident.Version;
+       var stamp=Native.InputStamp();
+       reply["input_idle"]=InputIdle(stamp,unchecked((uint)Environment.TickCount),Native.NormalKeys());
        reply["wake_t3_available"]=new Wake().Available;
        reply["wake_ticket_supported"]=true;
        reply["chain_limit"]=4;

@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.13.3"
+    assert init["serverInfo"]["version"] == "1.13.4"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -408,11 +408,16 @@ def exercise(p, db, tmp):
     assert steer(active, question_id=question["question_id"],instruction="row 5")["steer_accepted"]
     watch(active, lambda x: x.get("steer_state") == "submitted")
     update = json.loads(changes.read_bytes().splitlines()[3])
-    assert "row 5" in update["prompt"]
+    assert "row 5" in update["prompt"] and "保持本任务活动" in update["prompt"] and "缺信息就停" not in update["prompt"]
     link(13, update)
     publish(14, update, "done", hidden=True)
     merged = watch(active, lambda x: x.get("steer_state") == "merged")
     assert not merged.get("question_pending") and not merged.get("reply_text")
+    publish(13, active, "active", "ASK Which column?")
+    again=watch(active,lambda x:x.get("question_pending"))
+    assert again["steer_revision"]==1 and again["steer_ready"] and again["question_seq"]==2
+    assert again["reply_text"]=="Which column?" and again["question_id"]!=question["question_id"]
+    assert steer(active,revision=1,question_id=question["question_id"])["state"]=="question_changed"
     publish(13, active, "done", "OK done")
     assert watch(active,lambda x:x["finished"])["verified"]
     print("PASS active questions need exact tokens and answer in the existing session")
@@ -531,13 +536,31 @@ def exercise(p, db, tmp):
     publish(29,live,"active","ASK Row A?")
     first=watch(live,lambda x:x.get("question_pending"))
     publish(29,live,"active","ASK Row B?")
-    second=watch(live,lambda x:x.get("question_seq")==2)
+    changing=watch(live,lambda x:x.get("question_seq")==2)
+    assert changing.get("question_confirming") and not changing.get("steer_ready")
+    assert "question_id" not in changing and "reply_text" not in changing
+    second=watch(live,lambda x:x.get("question_pending") and x.get("question_seq")==2)
     assert first["question_id"]!=second["question_id"]
     assert steer(live,question_id=first["question_id"])["state"]=="question_changed"
     publish(29,live,"done","OK stopped","user_takeover")
     assert watch(live,lambda x:x["finished"])["next_action"]=="stop"
     assert len(changes.read_bytes().splitlines())==4
     print("PASS revised question invalidates previous answer and takeover ends steering")
+
+    brief=start(27,30,"live")
+    assert "保持本任务活动" in brief["prompt"] and "缺信息就停" not in brief["prompt"]
+    publish(30,brief,"active","ASK Which row?")
+    settling=watch(brief,lambda x:x.get("question_confirming"))
+    assert not settling["steer_ready"] and settling["next_action"]=="wait_for_event"
+    assert not any(k in settling for k in ("question_id","question_pending","reply_text"))
+    assert steer(brief)["state"]=="session_not_ready"
+    publish(30,brief,"done","ASK Which row?")
+    closed=watch(brief,lambda x:x["finished"])
+    assert closed["reply_state"]=="question" and closed["next_action"]=="ask_user"
+    assert closed["reply_text"]=="Which row?" and not closed["steer_ready"] and closed["can_continue_question"]
+    assert not any(k in closed for k in ("question_id","question_confirming","question_pending"))
+    assert closed["steer_revision"]==0 and len(changes.read_bytes().splitlines())==4
+    print("PASS short-lived ASK relayed once at close without a steer token")
 
 
 def run():
