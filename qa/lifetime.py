@@ -32,7 +32,7 @@ def build(root):
     s=s.replace('if(!q.Demo&&target.CheckUniqueTitle&&!target.ReadyToSend())return job.Reply("target_changed");','')
     s=s.replace('!target.Valid()','false').replace('target.Contains()','true').replace('if(!q.Demo&&true)','if(q.Demo)')
     s=s.replace('if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;','if(q.Pid!=1)return 87;')
-    s=s.replace('var target=new Target(q){CheckUniqueTitle=!q.Demo};','')
+    s=s.replace('var target=new Target(q){CheckUniqueTitle=!q.Demo};','').replace('if(!synthetic)target.ReadOrigin(d);','')
     s=s[:s.index('                  var ui=new SkydiveUI(j,q.Demo,target);')]+'''                  var clock=Stopwatch.StartNew();
                   while(!j.Cancelled&&clock.ElapsedMilliseconds<(q.Action=="wait"?4000:175))Thread.Sleep(15);
                   j.Submitted=true;D r=j.Reply(j.Cancelled?"cancelled":"verified",!j.Cancelled);

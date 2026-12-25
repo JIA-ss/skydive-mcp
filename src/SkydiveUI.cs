@@ -361,9 +361,9 @@ namespace SkydiveBridge {
         uint? stamp,uint? now,long delay){
        return eligible&&sameTarget&&!interrupted&&stamp.HasValue&&stamp==now&&delay>=0&&delay<=450;
     }
-    // The Windows composer can collapse to the shell instead of the original
-    // app. Return once during that transition, never from a third-party window
-    // or a File Explorer window, and never after fresh input or a takeover.
+    // Collapse can reactivate the exact window that was in front before
+    // this job acquired the target. Allow one immediate correction only
+    // when the same owner and input sample still match.
     void ObserveHandoff(PanelView v,ViewState s){
        if(handoff!=null||isTest||target==null||submittedAt==0)return;
        try{
@@ -371,8 +371,10 @@ namespace SkydiveBridge {
           handoffMs=job.Age.ElapsedMilliseconds-submittedAt;
           if(front==target.Handle){handoff="native";return;}
           bool shell=Native.ShellSurface(front);
-          if(background||(!shell&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
-             handoff="other";return;
+          bool initial=target.IsPrior(front);
+          if(background||(!shell&&!initial&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
+             handoff=background?"background":target.Prior==IntPtr.Zero?"no_prior":front==target.Prior?"prior_blocked":
+                 Native.Pid(front)==target.PriorPid?"prior_owner":"other";return;
           }
           if(job.Cancelled||s.Error||s.Voice||!String.IsNullOrEmpty(s.Value)&&s.Value!=draft){
              handoff="interrupted";return;
@@ -386,10 +388,10 @@ namespace SkydiveBridge {
                              stamp,job.Age.ElapsedMilliseconds-submittedAt)){
              handoff=stamp!=inputStamp?"new_input":"skipped";return;
           }
-          if(job.Cancelled||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){
+          if(job.Cancelled||(initial&&!target.IsPrior(front))||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){
              handoff="interrupted";return;
           }
-          handoff=Native.SetForegroundWindow(target.Handle)?(shell?"shell_return":"panel_return"):"denied";
+          handoff=Native.SetForegroundWindow(target.Handle)?(shell?"shell_return":initial?"initial_return":"panel_return"):"denied";
        }catch{handoff="unknown";}
     }
     public string Activity(){

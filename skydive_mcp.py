@@ -146,7 +146,7 @@ def call(name, args):
         ready = ready and status["target_state"] == "matched"
     if name == "skydive_status":
         return dict(status, ok=True, platform="macos", async_supported=True,
-                    can_request=ready, bridge_version="1.13.2")
+                    can_request=ready, bridge_version="1.13.3")
     if not ready or status.get("draft") or status.get("observed"):
         raise BridgeError("not_ready_or_already_matches")
     if "target_pid" in args and args["target_pid"] != status["target_pid"]:
@@ -179,7 +179,7 @@ def rpc(req):
         version = params.get("protocolVersion")
         return dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
                     capabilities={"tools": {"listChanged": False}},
-                    serverInfo=dict(name="skydive-mcp", version="1.13.2"),
+                    serverInfo=dict(name="skydive-mcp", version="1.13.3"),
                     instructions="Check skydive_status, send one authorized task, then query by job_id. Never blindly resend.")
     if method == "ping":
         return {}

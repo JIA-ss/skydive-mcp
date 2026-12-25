@@ -187,7 +187,7 @@ namespace SkydiveBridge {
        var inputPayload=Assistant.Payload(inputGoal);
        var helperGoal=Requested.Parse("skydive_run",inputPayload);
        helperGoal.FocusedEntry=Runner.Bool(inputPayload,"entry_hint");helperGoal.Tag=Json.Str(inputPayload,"tag");
-       Check("helper preserves exact focus context and guards",helperGoal.Prompt()==inputGoal.Prompt()&&helperGoal.Prompt().Contains("确认焦点仍在目标框")&&helperGoal.Prompt().Contains("访问凭据"));
+       Check("helper preserves exact focus context and guards",helperGoal.Prompt()==inputGoal.Prompt()&&helperGoal.Prompt().Contains("有光标直接键入")&&helperGoal.Prompt().Contains("且允许点击")&&helperGoal.Prompt().Contains("访问凭据"));
        inputGoal.FocusedEntry=false;
        inputGoal.Action="点击输入框，键入内容";Check("explicit click takes precedence",!inputGoal.CanIncludeEntryHint());
        inputGoal.Action="enter an example";inputGoal.Constraints="只读";
@@ -260,7 +260,11 @@ namespace SkydiveBridge {
        Check("background controls pinned to one host and PID",SkydiveUI.SamePanel(3,3,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,other,true)&&!SkydiveUI.SamePanel(3,4,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,h,false));
        Check("shell handoff excludes Explorer windows and dialogs",Native.ShellClass("Shell_TrayWnd")&&
           Native.ShellClass("Progman")&&!Native.ShellClass("CabinetWClass")&&!Native.ShellClass("#32770"));
-       Check("handoff is limited to the original panel or shell",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
+       Check("prior window requires exact handle and process",Target.SamePrior(h,12,h,12)&&
+           !Target.SamePrior(h,12,h,13)&&!Target.SamePrior(h,12,other,12)&&!Target.SamePrior(IntPtr.Zero,12,IntPtr.Zero,12));
+       Check("fresh preflight matches unchanged input",ForegroundOrigin.Fresh(14999,92,92)&&!ForegroundOrigin.Fresh(15000,92,92)&&
+           !ForegroundOrigin.Fresh(4,92,93)&&!ForegroundOrigin.Fresh(4,null,null));
+       Check("handoff is limited to an eligible window",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
           !SkydiveUI.MayReturnFocus(false,true,false,22,22,120)&&!SkydiveUI.MayReturnFocus(true,false,false,22,22,120));
        Check("no focus change after local input or interruption",!SkydiveUI.MayReturnFocus(true,true,false,22,23,130)&&
           !SkydiveUI.MayReturnFocus(true,true,true,22,22,130)&&!SkydiveUI.MayReturnFocus(true,true,false,null,null,120)&&

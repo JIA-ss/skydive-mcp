@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import time
 import uuid
 
 from goal_test import Client, EXE
@@ -13,7 +14,7 @@ def child(*args):
                             encoding="utf8", creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def check(c, live):
+def check(c, live, session=None):
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     version = c.get(1)["serverInfo"]["version"]
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=c.p.stdin, flush=True)
@@ -72,60 +73,122 @@ def check(c, live):
     demos = []
     steps = []
     proofs = []
+    count = 1 if session else 2
     try:
-        for i in range(2):
-            demo = child(EXE.with_name("BridgeFixture.exe"))
+        for i in range(count):
+            demo = child(EXE.with_name("BridgeFixture.exe"), "--passive")
             demos.append(demo)
             ready, pid, title, code, expected = demo.stdout.readline().strip().split("|")
             assert ready == "READY" and int(pid) == demo.pid and code.isdigit()
             item = dict(target_pid=demo.pid, window_title=title)
-            target(item, foreground=True)
+            target(item)
             for name, good, bad in (("测试码 Test code", "editable", "read_only"), ("验证  Verify", "enabled", "disabled")):
                 for state, wanted in ((good, True), (bad, False)):
                     result = call("verify", **item, expected_control=dict(name=name, state=state))
                     assert result["verified"] is wanted
             assert not call("verify", **item, expected_text=expected)["verified"]
-            if not i:
-                for mode in ("point", "outline", "note"):
-                    target(item, foreground=True)
-                    assert call("annotate", **item, mode=mode, anchor="验证  Verify", label="Test", seconds=2)["state"] == "shown"
-                assert call("annotate", mode="clear")["state"] == "dismiss_requested"
-            steps.append(dict(item, instruction="在测试框输入 " + code + "，点击一次 Verify 后停止。",
-                              expected_texts=[expected, "验证  Verify"], task_note="demo " + str(i+1), timeout_sec=55))
+            instruction = "请将 " + code + " 输入当前窗口的 Test code 框，再点击一次 Verify 并停止。"
+            if i:
+                steps[0]["task_note"] = "下个窗口测试数字 " + code
+                instruction = "把上一步备注中给出的六位数字输入本窗口的 Test code 输入框，再点击一次 Verify 并停止。"
+            steps.append(dict(item, instruction=instruction, expected_texts=[expected, "验证  Verify"],
+                              task_note="demo " + str(i+1), timeout_sec=55))
         for step in steps:
             target(step)
-        result = call("chain", steps=steps)
-        assert result.get("verified") and len(result["steps"]) == 2, result.get("state")
-        for i, receipt in enumerate(result["steps"]):
+        start = time.monotonic()
+        if session:
+            result = interaction(call, item, session, code, expected, steps[0]["task_note"])
+            receipts = [result]
+        else:
+            result = call("chain", steps=steps)
+            receipts = result.get("steps", [])
+        print("elapsed_ms", round((time.monotonic()-start)*1000), "state", result.get("state"))
+        assert result.get("verified") and len(receipts) == count, result.get("state")
+        for i, receipt in enumerate(receipts):
             job = receipt["job_id"]
-            assert call("result", job_id=job, include_timeline=True)["verified"]
+            final = call("result", job_id=job, include_timeline=True)
+            print("verified job", job, "dispatch_ms", final.get("dispatch_ms"), "handoff", final.get("focus_handoff"))
+            assert final["verified"] and final["finished"]
             assert call("notes", job_id=job)["task_note"] == steps[i]["task_note"]
             step = steps[i]
             target(step)
             assert call("verify", **{k: step[k] for k in ("window_title", "target_pid", "expected_texts")})["verified"]
+        for mode in ("point", "outline", "note"):
+            target(item, foreground=True)
+            assert call("annotate", **item, mode=mode, anchor="验证  Verify", label="Test", seconds=2)["state"] == "shown"
+        assert call("annotate", mode="clear")["state"] == "dismiss_requested"
     finally:
         for demo in demos:
             if demo.poll() is None:
                 demo.stdin.close()
                 proofs.append(demo.stdout.readline().strip())
+                print("fixture", proofs[-1])
                 demo.wait(timeout=5)
             demo.stdout.close()
         call("end_task")
-    assert len(proofs) == 2 and all(x.startswith("matched=True clicks=1 typed=True ") for x in proofs)
-    print("PASS live controls, annotations, two-window chain, note receipts and independent single-click proof")
-    for proof in proofs:
-        print(proof)
+    assert len(proofs) == count and all(x.startswith("matched=True clicks=1 typed=True ") for x in proofs)
+    print("PASS controls, annotations, note receipts and independent single-click proof", session or "chain")
+
+
+def interaction(call, item, mode, code, marker, note):
+    # The fixture supplies the only possible answer. Never answer a different
+    # question, consent request or a superseded revision.
+    goal = "等我提供本窗口的六位测试数字后，在 Test code 输入框填入该数字并点击一次 Verify，出现 PASS 就停止。"
+    if mode == "live":
+        goal = "先在本窗口单击一次空白的 Test code 输入框使其聚焦。把任务标题设为 ASK 请输入测试数字 加上规定的末尾标记。保持同一任务活动并原地等待补充，最长等待 15 秒。等待时不操作，不猜数字，不提前结束。" + goal
+    reply = call("send", **item, instruction=goal, expected_text=marker, progress_markers=[marker],
+                 session_mode=mode, task_note=note, wait_ms=0, timeout_sec=35)
+    job = reply["job_id"]
+    print("session job", job, flush=True)
+    sent = False
+    while not reply.get("finished"):
+        if reply.get("next_action") == "stop" or reply.get("event") == "failed":
+            break
+        if not sent and reply.get("steer_ready") and (mode == "warmup" or reply.get("question_pending")):
+            options = {}
+            if mode == "live":
+                if reply.get("reply_text") != "请输入测试数字" or not reply.get("question_id"):
+                    break
+                # A question title can appear just before the native task ends.
+                # Recheck the live question before submitting the fixture answer.
+                question = reply["question_id"]
+                time.sleep(.35)
+                reply = call("result", job_id=job)
+                if (reply.get("finished") or not reply.get("steer_ready") or not reply.get("question_pending")
+                        or reply.get("question_id") != question):
+                    break
+                options["question_id"] = question
+            ack = call("steer", **item, job_id=job, revision=reply["steer_revision"],
+                       instruction="本次测试数字是 " + code + "。仅在本测试窗口输入并验证一次。", **options)
+            assert ack.get("steer_accepted"), ack.get("state")
+            sent = True
+        elif reply.get("next_action") != "wait_for_event":
+            break
+        reply = call("result", job_id=job, after_progress=reply["progress_seq"], wait_ms=15000)
+        print("event", reply.get("progress_ms"), reply.get("progress_state"), reply.get("steer_state"), reply.get("steer_blocked", ""), flush=True)
+    if not reply.get("finished") and reply.get("next_action") != "stop":
+        call("stop")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not reply.get("finished"):
+            time.sleep(.1)
+            reply = call("result", job_id=job, wait_ms=300)
+        print("session stopped", reply.get("state"), reply.get("confirmed_stopped"), reply.get("focus_handoff"))
+    assert sent and reply.get("steer_state") == "merged", reply.get("state")
+    return reply
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, default=EXE.with_name("SkydiveMCP.exe"))
     parser.add_argument("--live", action="store_true", help="Allow Skydive screen sharing, foreground input and usage")
+    parser.add_argument("--session", choices=["warmup", "live"], help="Use one disposable session instead of a chain")
     options = parser.parse_args()
+    if options.session and not options.live:
+        parser.error("--session requires --live")
     flags = ["--allow-panel-uac", "--session-panel"] if options.live else ["--no-panel-uac"]
     with child(options.exe, "--stdio", *flags) as proc:
         try:
-            check(Client(proc), options.live)
+            check(Client(proc), options.live, options.session)
         finally:
             proc.stdin.close()
             proc.wait(timeout=8)

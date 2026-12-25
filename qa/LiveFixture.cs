@@ -7,7 +7,7 @@ namespace SkydiveBridge {
   [STAThread]static int Main(string[] args){
     Native.SetProcessDPIAware();
     Console.OutputEncoding=new UTF8Encoding(false);
-    using(var d=new Demo(155)){
+    using(var d=new Demo(155,Array.IndexOf(args,"--passive")>=0)){
        Thread.Sleep(260);
        var ready=Stopwatch.GetTimestamp();
        Console.WriteLine("READY|"+Process.GetCurrentProcess().Id+"|"+d.Title+"|"+d.Code+"|"+d.Marker);

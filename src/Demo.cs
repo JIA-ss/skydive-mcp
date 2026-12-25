@@ -15,14 +15,17 @@ namespace SkydiveBridge {
     internal string Code,Title,Marker;
     internal long ClickAt,FirstTypedAt;
     private Exception problem;
-    internal Demo(int duration) {
+    sealed class PassiveWindow:Form {
+       protected override bool ShowWithoutActivation{get{return true;}}
+    }
+    internal Demo(int duration,bool passive=false) {
         byte[] salt=new byte[8];
         using(var gen=RandomNumberGenerator.Create()){gen.GetBytes(salt);}
         Code=(100000+BitConverter.ToUInt32(salt,0)%900000).ToString();
         Title="Bridge Check "+BitConverter.ToUInt16(salt,4).ToString("X4");
         Marker="PASS "+BitConverter.ToUInt16(salt,6).ToString("X4");
         Thread th=new Thread(new ThreadStart(delegate{
-            try{Run(duration);} catch(Exception ex){problem=ex;} finally{Closed=true;started.Set();done.Set();}
+            try{Run(duration,passive);} catch(Exception ex){problem=ex;} finally{Closed=true;started.Set();done.Set();}
         }));
         th.IsBackground=true;
         th.SetApartmentState(ApartmentState.STA);
@@ -34,9 +37,13 @@ namespace SkydiveBridge {
        var l=new Label{Text=text,Left=x,Top=y,Width=width,Height=height,ForeColor=C(color),TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,Font=new Font("Microsoft YaHei UI",points,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)};
        box.Controls.Add(l);return l;
     }
-    void Run(int duration){
-       form=new Form { Text=Title, Name="BridgeCheck",StartPosition=FormStartPosition.CenterScreen,
-         BackColor=C("EDF3F7"),Size=new Size(1060,760),MinimumSize=new Size(720,560),WindowState=FormWindowState.Maximized,AutoScaleMode=AutoScaleMode.None };
+    void Run(int duration,bool passive){
+       form=passive?new PassiveWindow():new Form();
+       form.Text=Title;form.Name="BridgeCheck";form.StartPosition=FormStartPosition.CenterScreen;
+       form.BackColor=C("EDF3F7");form.Size=new Size(1060,760);form.MinimumSize=new Size(720,560);
+       form.AutoScaleMode=AutoScaleMode.None;
+       if(passive){form.StartPosition=FormStartPosition.Manual;form.Bounds=Screen.PrimaryScreen.WorkingArea;}
+       else form.WindowState=FormWindowState.Maximized;
        form.KeyPreview=true;
        var card=new Panel{Size=new Size(666,393),BackColor=Color.White};
        form.Controls.Add(card);
@@ -75,7 +82,8 @@ namespace SkydiveBridge {
        };
        form.Shown+=delegate{
            align();Handle=form.Handle;
-           form.TopMost=true;form.Activate();input.Focus();form.Update();timer.Start();started.Set();
+           if(!passive){form.TopMost=true;form.Activate();input.Focus();}
+           form.Update();timer.Start();started.Set();
        };
        Application.Run(form);
        timer.Dispose();

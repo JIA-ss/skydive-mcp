@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.13.2.0")]
-[assembly:AssemblyFileVersion("1.13.2.0")]
+[assembly:AssemblyVersion("1.13.3.0")]
+[assembly:AssemblyFileVersion("1.13.3.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -142,6 +142,7 @@ namespace SkydiveBridge {
        PanelHint=code;
        if(PublishHint!=null)PublishHint(code);
     }
+    internal ForegroundOrigin Origin;
     internal Target OriginalTarget;
     internal Requested Request;
     internal Job Parent;
@@ -193,6 +194,7 @@ namespace SkydiveBridge {
  internal static class Server {
     static object sync=new object(),printLock=new object();
     static Job active;
+    static ForegroundOrigin preflight;
     static bool initialized;
     internal static volatile bool Closing;
     internal static bool PanelUac,TaskUac,NoUac,SessionPanel;
@@ -365,9 +367,12 @@ namespace SkydiveBridge {
           if(tool=="skydive_status"){
              Target checkedTarget;
              var reply=QuickRun.Inspect(active!=null,scope,args.ContainsKey("window_title")?Json.Str(args,"window_title"):null,out checkedTarget);
+             if(active==null&&!args.ContainsKey("window_title"))
+                preflight=true.Equals(Json.Get(reply,"can_request"))?new ForegroundOrigin():null;
              Returned(id,reply);return;
           }
           if(tool=="skydive_stop"||tool=="skydive_end_task"){
+             preflight=null;
              bool matches=active!=null&&(active.Scope==null?scope==null:scope!=null&&scope.Key==active.Scope.Key);
              if(matches&&tool=="skydive_end_task"){
                 Returned(id,new D{{"ok",false},{"state","busy"},{"submitted",active.Submitted}});return;
@@ -405,6 +410,8 @@ namespace SkydiveBridge {
              }
              j.Events.WakeArmed();
           }
+          if(preflight!=null&&preflight.Valid())j.Origin=preflight;
+          preflight=null;
           Sessions.Forget();
           Annotations.Clear();
           j.Worker=new Thread(new ThreadStart(delegate{Work(j,tool,args);}));

@@ -4,11 +4,11 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
-## v1.13.2
+## v1.13.3
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.2/skydive-mcp-1.13.2-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.2) · [Windows 使用说明](RESIDENT.md)
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.3/skydive-mcp-1.13.3-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.3) · [Windows 使用说明](RESIDENT.md)
 
-停止任务后，派发前或派发中的取消都会阻止后续唤醒，投递前会再次核对任务状态。当 T3 没有把线程信息传入 MCP 时，Windows 桥接支持在发起任务的终端用 `--prepare-t3` 创建一次性绑定。跨窗口交接请求校验失败后，正确的任务仍可在有效期内继续。调整档位时，回执分别说明是否观察到界面选中和保存值变化。
+Windows 改进了面板提交后的焦点交接。只有系统回到已核对的原窗口、输入状态未变且目标仍然有效时，才会尝试恢复目标焦点。派发前或派发中的取消都会阻止后续唤醒，投递前会再次核对任务状态。当 T3 没有把线程信息传入 MCP 时，Windows 桥接支持在发起任务的终端用 `--prepare-t3` 创建一次性绑定。跨窗口交接请求校验失败后，正确的任务仍可在有效期内继续。调整档位时，回执分别说明是否观察到界面选中和保存值变化。
 
 Windows 支持[多窗口任务、交互问答和标注](RESIDENT.md#多窗口任务和交接)。可一次安排 2 至 4 个已确认的窗口步骤，逐步核对多项控件文字，按需交接任务备注。原生任务还在等普通答复时，可按提问编号原地作答。另支持原生速度设置探测、打开的任务笔记和可选的 T3 完成提醒。macOS 沿用原流程。
 

@@ -20,7 +20,7 @@ namespace SkydiveBridge {
     readonly List<string> transitions=new List<string>();
     readonly object gate=new object();
     readonly Timer timer;
-    IntPtr previous;
+    IntPtr previous,firstWindow;
     string last;
     int changes,returns,chat,panels;
     bool done;
@@ -29,21 +29,28 @@ namespace SkydiveBridge {
        Sample(null);
        timer=new Timer(Sample,null,25,25);
     }
+    static string Group(IntPtr h,int target){
+       if(h==IntPtr.Zero)return "none";
+       int pid=Native.Pid(h);
+       if(pid==target&&pid>0)return "target";
+       switch((Native.BinName(pid)??"").ToLowerInvariant()){
+          case "skydive.exe":return "panel";
+          case "chatgpt.exe":return "chat";
+          case "explorer.exe":return Native.ShellSurface(h)?"shell":"explorer";
+          case "t3 code.exe":case "t3code.exe":case "codex.exe":return "host";
+          case "skydivemcp.exe":case "bridgefixture.exe":return "bridge";
+          case "":return "unknown";
+          default:return "other";
+       }
+    }
     void Sample(object unused){
        lock(gate)try{
           if(done)return;
           IntPtr h=Native.GetForegroundWindow();
           if(h==IntPtr.Zero||h==previous)return;
-          int pid=Native.Pid(h);
-          string group="other";
-          if(pid==target)group="target";
-          else{
-             var name=Native.BinName(pid);
-             if(String.Equals(name,"Skydive.exe",StringComparison.OrdinalIgnoreCase))group="panel";
-             if(String.Equals(name,"ChatGPT.exe",StringComparison.OrdinalIgnoreCase))group="chat";
-             if(String.Equals(name,"explorer.exe",StringComparison.OrdinalIgnoreCase))group=Native.ShellSurface(h)?"shell":"explorer";
-             if(String.Equals(name,"Codex.exe",StringComparison.OrdinalIgnoreCase))group="host";
-          }
+          if(firstWindow==IntPtr.Zero)firstWindow=h;
+          string group=Group(h,target);
+          if(group=="other"&&h==firstWindow)group="initial";
           if(group!=last&&transitions.Count<16)transitions.Add(clock.ElapsedMilliseconds+" "+group);
           previous=h;
           if(last!=null&&last!=group){
@@ -70,10 +77,18 @@ namespace SkydiveBridge {
        var sw=Stopwatch.StartNew();
        while(!job.Cancelled&&Native.GetForegroundWindow()==original&&sw.ElapsedMilliseconds<limit)Thread.Sleep(15);
     }
-    // One initial activation, never a loop that takes the foreground back
-    // while the user or another program is operating.
+    // No activation loop. Capture a possible compositor return window
+    // only on the initiating side of the verified panel connection.
     static bool ActivateTarget(Target target,Job job){
        var before=Native.GetForegroundWindow();
+       // Keep the original foreground across a verified chain. A previously
+       // checked target may already be in front when dispatch begins.
+       var origin=job.Parent==null?job.Origin:job.Parent.Origin;
+       if(origin!=null&&origin.Window!=target.Handle&&(job.Parent!=null||before==target.Handle||before==origin.Window)){
+           target.Prior=origin.Window;target.PriorPid=origin.Owner;
+       }else if(before!=target.Handle&&Native.Compatible(Native.Pid(before))){
+           target.Prior=before;target.PriorPid=Native.Pid(before);
+       }
        if(before==target.Handle)return true;
        if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
        if(Native.SetForegroundWindow(target.Handle))WaitForChange(before,job,180);
@@ -361,6 +376,10 @@ namespace SkydiveBridge {
                D payload=Payload(q);
                // Windows QPC provides the same monotonic time base for both processes.
                payload["started_ticks"]=job.StartedTicks;
+               if(target!=null&&target.Prior!=IntPtr.Zero){
+                   payload["previous_window"]=target.Prior.ToInt64();
+                   payload["previous_owner"]=target.PriorPid;
+               }
                if(job.Cancelled)return job.Reply("cancelled_before_send");
                job.Submitted=true; // until the helper confirms the exact outcome, do not retry.
                rw.WriteLine(Json.Make(payload));
@@ -422,6 +441,7 @@ namespace SkydiveBridge {
                }
                if(d.ContainsKey("tag"))q.Tag=Json.Str(d,"tag");
                var target=new Target(q){CheckUniqueTitle=!q.Demo};
+               if(!synthetic)target.ReadOrigin(d);
                using(var callingProcess=Process.GetProcessById(pid))
                using(var receipt=new ManualResetEvent(false)){
                   var listen=new Thread(new ThreadStart(delegate{

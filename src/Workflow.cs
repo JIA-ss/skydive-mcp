@@ -16,7 +16,7 @@ namespace SkydiveBridge {
     internal string[] Markers,ExpectedTexts;
     internal string Note,Guide,ControlName,ControlState;
     internal bool Demo,CancelTrial,DraftOnly,FocusedEntry;
-    const string EntryHint="打开面板前已有输入框聚焦。确认焦点仍在目标框时直接键入，勿先点击定位。";
+    const string EntryHint="目标输入框先前已聚焦。仅在目标窗口内操作，有光标直接键入，若需定位且允许点击，自行单击唯一目标输入框再输入。";
     internal bool MayUseEntryHint(){
        return Guide==null&&Mode!="warmup"&&!Demo&&!DraftOnly&&!Regex.IsMatch(Constraints??"",@"只读|不得输入|禁止输入|read.only",RegexOptions.IgnoreCase)&&
               Regex.IsMatch(Action,@"输入|填入|填写|键入|录入|\b(type|enter|fill)\b",RegexOptions.IgnoreCase)&&
@@ -129,7 +129,7 @@ namespace SkydiveBridge {
        string scope="仅操作窗口「"+Title+"」。";
        string goal=Sentence(Action);
        if(Guide!=null){
-           goal="仅用 Skydive 自己的屏幕"+(Guide=="point"?"指示箭头":Guide=="draw"?"绘图标注":Guide=="note"?"便签":"标注清除功能")+
+           goal="仅用 Skydive 自己的屏幕"+(Guide=="point"?"绘图标注画出指示箭头":Guide=="draw"?"绘图标注":Guide=="note"?"绘图文字标注或便签":"标注清除功能")+
              "展示以下内容，禁止操作目标程序、点击、输入或改动文件。"+goal;
        }
        if(!String.IsNullOrEmpty(Constraints))goal+="【限制】"+Sentence(Constraints);
@@ -151,6 +151,22 @@ namespace SkydiveBridge {
        return scope+"仅填未保存的草稿。正常联动后继续，不在中间步骤停下。"+goal+
            " 仅选唯一匹配的下拉项，已带出正确值则保留，表格按列名用Tab或横向滚动核对。遇冲突、异常弹窗或其他待保存内容立即停。禁止保存、暂存、提交、审核、打印、关闭、取消或重复新增。填完留在编辑页。"+guard;
     }
+ }
+ // A status call can precede opening a new target. Keep a single prior
+ // foreground identity only until the next dispatch on this connection.
+ internal sealed class ForegroundOrigin {
+    internal readonly IntPtr Window;
+    internal readonly int Owner;
+    readonly uint? input;
+    readonly Stopwatch age=Stopwatch.StartNew();
+    internal ForegroundOrigin(){
+        input=Native.InputStamp();
+        Window=Native.GetForegroundWindow();
+        Owner=Native.Pid(Window);
+    }
+    internal static bool Fresh(long ms,uint? then,uint? now){return ms>=0&&ms<15000&&then.HasValue&&then==now;}
+    internal bool Valid(){return Fresh(age.ElapsedMilliseconds,input,Native.InputStamp())&&Window!=IntPtr.Zero&&
+        Owner>0&&Owner==Native.Pid(Window)&&Native.IsWindowVisible(Window)&&Native.Compatible(Owner);}
  }
  internal sealed class Target {
     internal IntPtr Handle;
@@ -174,6 +190,25 @@ namespace SkydiveBridge {
         var ws=Native.Windows().Where(h=>Native.Pid(h)==Pid&&Native.IsWindowVisible(h)&&!Native.IsIconic(h)&&Native.Title(h)==Title).ToArray();
         if(ws.Length!=1)throw new ApplicationException("target_not_unique_or_hidden");
         Handle=ws[0];
+    }
+    internal IntPtr Prior;
+    internal int PriorPid;
+    internal void ReadOrigin(D data){
+       long previous;
+       if(Int64.TryParse(Convert.ToString(Json.Get(data,"previous_window")),out previous)){
+           Prior=new IntPtr(previous);
+           PriorPid=Json.Number(data,"previous_owner",0,0,Int32.MaxValue);
+       }
+    }
+    internal static bool SamePrior(IntPtr saved,int owner,IntPtr current,int pid){
+       return saved!=IntPtr.Zero&&saved==current&&owner>0&&owner==pid;
+    }
+    internal bool IsPrior(IntPtr front){
+       if(front==IntPtr.Zero||front!=Prior||front==Handle||!SamePrior(Prior,PriorPid,front,Native.Pid(front)))return false;
+       var name=Native.BinName(PriorPid);
+       return !String.IsNullOrEmpty(name)&&!blocked.Contains(Path.GetFileNameWithoutExtension(name),StringComparer.OrdinalIgnoreCase)&&
+           !String.Equals(name,"explorer.exe",StringComparison.OrdinalIgnoreCase)&&Native.IsWindowVisible(front)&&
+           Native.IsWindowEnabled(front)&&!Native.IsIconic(front)&&Native.Class(front)!="#32770";
     }
     // Recheck immediately before sending. The original HWND, PID and process
     // start time must still be valid even if another window acquired this name.
