@@ -1,21 +1,26 @@
 # macOS build. No installation or desktop actions.
 PYTHON ?= python3
+# Keep the helper deployment floor independent of the builder's OS. Offline
+# fixtures also run on older build hosts. Skydive itself requires macOS 26+.
+SWIFTC = xcrun swiftc -target $(shell uname -m)-apple-macosx14.0
 .PHONY: all test doctor test-window
 DEMO = dist/SkydiveTest.app/Contents
 all: dist/skydive dist/skydive-target dist/skydive-mcp dist/skydive-extras $(DEMO)/MacOS/SkydiveTest
 
-dist/skydive-extras: macos/Extras.swift
+dist/skydive-extras: macos/Extras.swift Makefile
 	mkdir -p dist
-	xcrun swiftc -O $< -o $@
+	$(SWIFTC) -O $< -o $@
 
-$(DEMO)/MacOS/SkydiveTest: macos/SelfTest.swift macos/Info.plist
+$(DEMO)/MacOS/SkydiveTest: macos/SelfTest.swift macos/Info.plist Makefile
 	mkdir -p $(DEMO)/MacOS
 	cp macos/Info.plist $(DEMO)/Info.plist
-	xcrun swiftc -O $< -o $@
+	$(SWIFTC) -O $< -o $@
+	/usr/bin/codesign --force --sign - --timestamp=none dist/SkydiveTest.app
+	/usr/bin/codesign --verify --strict dist/SkydiveTest.app
 
 dist/extras-tests: macos/Extras.swift qa/ExtrasTests.swift
 	mkdir -p dist
-	xcrun swiftc -D EXTRAS_TESTS $^ -o $@
+	$(SWIFTC) -D EXTRAS_TESTS $^ -o $@
 
 # Swift requires the top-level executable source to be named main.swift in a multi-file build.
 dist/main.swift: vendor/skydive-cli/skydive.swift
@@ -24,11 +29,11 @@ dist/main.swift: vendor/skydive-cli/skydive.swift
 
 BRIDGE_SOURCES = dist/main.swift macos/Window.swift macos/Dispatch.swift macos/Session.swift
 dist/skydive: $(BRIDGE_SOURCES) Makefile
-	xcrun swiftc -O -D SKYDIVE_MCP $(BRIDGE_SOURCES) -o $@
+	$(SWIFTC) -O -D SKYDIVE_MCP $(BRIDGE_SOURCES) -o $@
 
 dist/skydive-target: macos/Target.swift macos/Window.swift Makefile
 	mkdir -p dist
-	xcrun swiftc -O macos/Target.swift macos/Window.swift -o $@
+	$(SWIFTC) -O macos/Target.swift macos/Window.swift -o $@
 
 dist/skydive-mcp: macos/skydive-mcp Makefile
 	mkdir -p dist
@@ -38,7 +43,7 @@ doctor: all
 	dist/skydive-mcp --doctor
 
 dist/dispatch-tests: $(BRIDGE_SOURCES) qa/MacDispatchTests.swift qa/MacComposerEvents.swift Makefile
-	xcrun swiftc -D SKYDIVE_TESTS -D SKYDIVE_MCP $(BRIDGE_SOURCES) qa/MacDispatchTests.swift qa/MacComposerEvents.swift -o $@
+	$(SWIFTC) -D SKYDIVE_TESTS -D SKYDIVE_MCP $(BRIDGE_SOURCES) qa/MacDispatchTests.swift qa/MacComposerEvents.swift -o $@
 
 test: all dist/dispatch-tests dist/extras-tests
 	$(MAKE) -C vendor/skydive-cli test
@@ -54,7 +59,7 @@ test-window: all dist/mac-exercise
 
 dist/mac-exercise: qa/MacExercise.swift
 	mkdir -p dist
-	xcrun swiftc -O $< -o $@
+	$(SWIFTC) -O $< -o $@
 
 .PHONY: package
 package: all

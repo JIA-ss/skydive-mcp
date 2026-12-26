@@ -5,16 +5,16 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: make test
+      - run: make test package
       - name: Check MCP discovery without a desktop
         run: |
-          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 -I -B skydive_mcp.py | grep skydive_result
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | dist/skydive-mcp | grep skydive_result
   windows:
     runs-on: windows-2022
     timeout-minutes: 8

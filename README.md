@@ -15,7 +15,7 @@ make
 make doctor
 ```
 
-当 `check` 为 `ready` 时，在 MCP 客户端添加 stdio 服务 `skydive`，命令填本仓库中 `dist/skydive-mcp` 的绝对路径，无需额外参数。可用 `printf '%s\n' "$PWD/dist/skydive-mcp"` 查看。启动器使用命令行工具提供的 `/usr/bin/python3`，保留仓库目录结构。原有 Python 入口仍可用。构建和自检不会注册服务、唤起任务或更改系统权限。
+当 `check` 为 `ready` 时，在 MCP 客户端添加 stdio 服务 `skydive`，命令填本仓库中 `dist/skydive-mcp` 的绝对路径，无需额外参数。可用 `printf '%s\n' "$PWD/dist/skydive-mcp"` 查看。本地构建的二进制使用临时签名，未使用 Developer ID 签名或进行 Apple 公证。启动器使用命令行工具提供的 `/usr/bin/python3`，保留仓库目录结构。原有 Python 入口仍可用。构建和自检不会注册服务、唤起任务或更改系统权限。
 
 自检只反映当前宿主的就绪状态。加载后在实际 MCP 客户端中用 `skydive_status(window_title=完整标题)` 核对目标。若显示 `accessibility_required`，由用户在系统设置中核对宿主的辅助功能权限。`closed` 表示需要先打开 Skydive，`draft_present` 表示已有草稿，`result_store_unavailable` 表示原生任务库暂不可读或版本不兼容。遇到后两者先保留现场，不要覆盖草稿或重复派发。
 

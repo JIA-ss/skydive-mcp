@@ -32,6 +32,7 @@ def check(c, live, session=None):
     status = call("status")
     assert status["bridge_version"] == version and status["wake_ticket_supported"]
     assert isinstance(status["input_idle"], bool)
+    assert status["chain_limit"] == 4 and status["annotation_supported"] and status["context_supported"]
     print("Bridge", version, "desktop", status["state"], "can_request", status["can_request"])
     prefs = call("preferences")
     assert prefs["state"] in ("read", "unavailable") and not prefs["runtime_confirmed"]

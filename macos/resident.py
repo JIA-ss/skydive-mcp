@@ -687,6 +687,7 @@ class Connection:
             result.update(progress_supported=True, activity_supported=True, timeline_limit=48,
                           local_notifications=self.notify, warm_state=self.warm_state,
                           quiet_notice_ms=15000, goal_limit=800, prompt_limit=1024, send_wait="event",
+                          chain_limit=4, annotation_supported=True, context_supported=True,
                           steer_supported=sessions, ui_access=result.get("accessibility", False), **wake.describe())
             if sessions:
                 result.update(session_modes=["live", "warmup"], steer_limit=8)

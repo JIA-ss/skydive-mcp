@@ -19,12 +19,17 @@ with tempfile.TemporaryDirectory(dir=DIST) as temporary:
         output.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / relative, output)
     app = "dist/SkydiveTest.app/Contents/"
-    for relative in ("Info.plist", "MacOS/SkydiveTest"):
+    for relative in ("Info.plist", "MacOS/SkydiveTest", "_CodeSignature/CodeResources"):
         output = stage / app / relative
         output.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / app / relative, output)
+    for binary in ("skydive", "skydive-extras", "skydive-target", "SkydiveTest.app"):
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", stage/"dist"/binary], check=True)
     archive = DIST / (name + ".zip")
     subprocess.run(["/usr/bin/ditto", "-c", "-k", "--norsrc", "--keepParent", stage, archive], check=True)
+    unpack = Path(temporary) / "unpacked"
+    subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, unpack], check=True)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", unpack/name/"dist/SkydiveTest.app"], check=True)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n")
     print(archive)
