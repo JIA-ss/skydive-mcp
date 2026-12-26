@@ -18,8 +18,13 @@ var info = proc_bsdinfo()
 let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
 guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_ppid == getppid() else { exit(2) }
 let ax = AXUIElementCreateApplication(pid)
-guard let windows = get(ax, "AXWindows") as? [AXUIElement], windows.count == 1,
-      let root = windows.first, get(root, "AXTitle") as? String == CommandLine.arguments[2] else { exit(3) }
+// The privacy backdrops are also AX windows. Only the unique, focused
+// test window with the exact nonce title may receive the test action.
+let windows = (get(ax, "AXWindows") as? [AXUIElement] ?? []).filter {
+    get($0, "AXTitle") as? String == CommandLine.arguments[2]
+}
+guard windows.count == 1, let root = windows.first, let focused = get(ax, "AXFocusedWindow"),
+      CFEqual(focused, root) else { print("fixture_target_not_unique_or_focused"); exit(3) }
 var nodes = [root], code = [String](), inputs = [AXUIElement](), buttons = [AXUIElement]()
 var index = 0
 while index < nodes.count && index < 128 {

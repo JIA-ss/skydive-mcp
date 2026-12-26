@@ -27,7 +27,9 @@ def fixture(binary, *args, payload=None, **options):
                      expected_control=dict(name=label, state=state))
         assert m.verify(check)["verified"], label
     proc = subprocess.run([m.DIST / "mac-exercise", str(window["target_pid"]), window["window_title"]],
-                          timeout=5, check=True)
+                          timeout=5)
+    if proc.returncode:
+        raise m.BridgeError("fixture_driver_failed_" + str(proc.returncode))
     receipt = m.JOBS / request["job_id"]
     receipt.write_text(json.dumps(dict(window, ticket="ZK123456")))
     receipt.chmod(0o600)
@@ -38,7 +40,7 @@ with tempfile.TemporaryDirectory() as temp, patch.object(m, "JOBS", Path(temp) /
     client = Connection(m)
     try:
         result = client.handle("skydive_self_test", {})
-        assert result.get("verified") and result["input_exact"] and result["click_count"] == 1, result
+        assert result.get("verified") and result["input_exact"] and result["click_count"] == 1, result["state"]
         print("PASS local self-test with real AppKit field, one AX press and independent proof (no Skydive dispatch)")
     finally:
         client.close()

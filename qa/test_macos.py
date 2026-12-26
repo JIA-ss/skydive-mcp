@@ -55,6 +55,11 @@ class MacBridge(unittest.TestCase):
                                  check=True, timeout=10)
         return json.loads(process.stdout)["result"]["structuredContent"]
 
+    def test_minimal_path_launcher(self):
+        self.put("active")
+        self.env["PATH"] = "/nonexistent"
+        self.assertEqual(self.call("result", job_id=self.job)["state"], "pending")
+
     def test_native_wait_and_reconnect(self):
         self.put("active")
         start = time.monotonic()

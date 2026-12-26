@@ -88,6 +88,20 @@ class Resident(unittest.TestCase):
             seq = result["progress_seq"]
         self.fail(str(result))
 
+    def test_return_and_match_timestamps_are_distinct(self):
+        job = Job(self.conn, self.args)
+        # Supply timestamps in the native clock domain. Worker age must not replace them.
+        job.origin_ns -= 200_000_000
+        reply = dict(id="ZK123456", state="submitted", request_matched=True,
+                     return_posted=True, return_uptime_ns=job.origin_ns+5_000_000,
+                     matched_uptime_ns=job.origin_ns+190_000_000)
+        row = m.result(job.job_id, dict(ticket=reply["id"]), reply, job)
+        self.assertEqual((row["dispatch_ms"], row["matched_ms"]), (5, 190))
+        invalid = dict(reply, return_uptime_ns=job.origin_ns-1, matched_uptime_ns=None)
+        row = m.result(job.job_id, dict(ticket=reply["id"]), invalid, job)
+        self.assertNotIn("dispatch_ms", row)
+        self.assertNotIn("matched_ms", row)
+
     def test_chain_and_durable_receipts(self):
         steps = [dict(self.args, task_note="Review blue label"), dict(self.args, window_title="Second",
                                                                    target_pid=44, task_note="Next")]
@@ -157,6 +171,7 @@ class Resident(unittest.TestCase):
         receipt = self.until(job_id, "finished")
         self.assertTrue(receipt["verified"])
         self.assertEqual(receipt["steer_state"], "merged")
+        self.assertEqual(receipt["event"], "verified")
         self.assertEqual(self.actions[0]["question"], "Which label?")
         self.assertEqual(len(self.actions), 1)
         self.assertNotIn("Which label", json.dumps(receipt["timeline"]))
@@ -170,6 +185,22 @@ class Resident(unittest.TestCase):
                   revision=0, instruction="Blue")
         self.assertIn("Select one", self.actions[0]["instruction"])
         self.assertTrue(self.until(ack["job_id"], "finished")["verified"])
+
+    def test_pause_requires_stop_proof_from_the_bound_session(self):
+        m.check_directory()
+        job = Job(self.conn, self.args)
+        job.cancel()
+        paused = dict(finished=True, request_matched=True, reply_state="unverified", native_hint="paused")
+        job.live(paused)
+        self.assertNotIn("confirmed_stopped", paused)
+        job.stop_observed = True
+        for override in (dict(finished=False), dict(request_matched=False), dict(reply_state="takeover"),
+                         dict(native_hint="permission_denied")):
+            row = dict(paused, **override)
+            job.live(row)
+            self.assertNotIn("confirmed_stopped", row)
+        job.live(paused)
+        self.assertTrue(paused["confirmed_stopped"])
 
     def test_busy_stop_and_ownership(self):
         self.state = "pending"

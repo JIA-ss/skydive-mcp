@@ -80,6 +80,7 @@ class Job:
         self.condition = threading.Condition()
         self.io = threading.Lock()
         self.cancelled = threading.Event()
+        self.origin_ns = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
         self.start = self.changed = time.monotonic()
         self.timeline = deque(maxlen=48)
         self.data = dict(ok=True, job_id=self.job_id, state="accepted", reply_state="pending",
@@ -91,7 +92,7 @@ class Job:
         self.epoch = self.high = self.question = self.answered = self.ready_at = None
         self.used = set()
         self.invalid = False
-        self.stop_sent = False
+        self.stop_sent = self.stop_observed = False
         self.markers = set()
         self.fixture = None
         self.focus_samples = []
@@ -107,6 +108,12 @@ class Job:
         if len(self.focus_samples) < 16 and (not self.focus_samples or self.focus_samples[-1][1] != kind):
             self.focus_samples.append((self.age(), kind))
         self.activation_blocked |= bool(obs.get("activation_blocked"))
+
+    def measured_ms(self, stamp):
+        # Python 3.9 monotonic() has a process-local origin on macOS.
+        if type(stamp) is int and self.origin_ns <= stamp <= time.clock_gettime_ns(time.CLOCK_UPTIME_RAW):
+            return (stamp - self.origin_ns) // 1_000_000
+        return None
 
     def observe_native(self, reply):
         self.details = {k: reply.get(k) for k in ("id", "row", "epoch", "high", "active", "text", "state")}
@@ -224,9 +231,13 @@ class Job:
         if self.cancelled.is_set() and self.epoch and not self.invalid and not self.stop_sent and raw.get("active"):
             self.stop_sent = True
             try:
-                self.control("stop")
+                self.stop_observed = self.control("stop").get("state") == "stop_observed"
             except self.m.BridgeError:
                 pass
+        if (self.stop_observed and self.cancelled.is_set() and receipt.get("finished")
+                and receipt.get("request_matched") and receipt.get("native_hint") == "paused"
+                and receipt.get("reply_state") == "unverified"):
+            receipt.update(confirmed_stopped=True, stop_evidence="bound_paused_and_idle")
         if not self.mode:
             return
         question = raw.get("text") if raw.get("state") == "question" and raw.get("active") else None
@@ -236,7 +247,9 @@ class Job:
         receipt.update(steer_ready=False, question_pending=False, question_id=None, question_confirming=False)
         if raw.get("state") != "question":
             self.answered = None
-            receipt.update(reply_text=receipt.get("reply_text"), event=receipt.get("event", "progress"))
+            receipt.setdefault("reply_text", None)
+            if not receipt.get("finished") and receipt.get("ok"):
+                receipt.setdefault("event", "progress")
         if question:
             if not safe_question(question):
                 receipt.pop("reply_text", None)
@@ -260,7 +273,6 @@ class Job:
 
     def poll(self, receipt):
         deadline = self.start + self.args.get("timeout_sec", 115 if self.args.get("draft_only") else 90)
-        dispatch_ms = self.age()
         # A cold Skydive session can temporarily lock or reopen the store before
         # the submitted task is visible. Reopen the same ticket, never send twice.
         confirm_until = min(deadline, time.monotonic() + 18)
@@ -275,7 +287,6 @@ class Job:
                             raise
                         receipt = rejected("unconfirmed", reply_state="unconfirmed")
                 first = False
-                receipt["dispatch_ms"] = dispatch_ms
                 if receipt["state"] in ("unconfirmed", "native_unavailable_or_timed_out", "native_error"):
                     if not (self.m.JOBS / self.job_id).is_file() or time.monotonic() >= confirm_until:
                         return receipt
@@ -287,7 +298,7 @@ class Job:
                         receipt.update(wake.arm(self.job_id, self.binding, self.m.JOBS))
                         self.binding = None
                 if receipt.get("request_matched") and "matched_ms" not in self.data:
-                    receipt["matched_ms"] = self.age()
+                    receipt.setdefault("matched_ms", self.age())
                 if receipt.get("reply_state") == "question" and not safe_question(receipt.get("reply_text")):
                     receipt["reply_text"] = None
                 self.live(receipt)
@@ -340,9 +351,19 @@ class Job:
                 proof = line(self.fixture)
                 receipt["click_count"] = proof["click_count"]
                 receipt["input_exact"] = proof["input_exact"]
+                for event in ("first_input", "first_click"):
+                    latency = self.measured_ms(proof.get(event + "_uptime_ns"))
+                    if latency is not None:
+                        receipt[event + "_ms"] = latency
                 if not proof["verified"] or not receipt.get("verified"):
-                    if receipt.get("state") != "draft_unsubmitted":
+                    # A failed fixture must not erase a target, composer or native error.
+                    receipt["self_test_passed"] = False
+                    if receipt.get("verified") or receipt.get("state") in ("result", "unverified"):
                         receipt.update(ok=False, verified=False, operation_ok=False, state="self_test_failed", next_action="inspect")
+                    else:
+                        receipt.update(ok=False, verified=False, operation_ok=False)
+                else:
+                    receipt["self_test_passed"] = True
             except Exception:
                 receipt = rejected("proof_unavailable")
             finally:
@@ -358,7 +379,10 @@ class Job:
         elif self.invalid:
             receipt.update(ok=False, state="steer_unconfirmed", verified=False, operation_ok=False, next_action="inspect")
         receipt.update(finished=True, wall_ms=self.age(), steer_ready=False, job_id=self.job_id)
-        receipt.setdefault("event", "verified" if receipt.get("verified") else receipt.get("reply_state", "failed"))
+        if receipt.get("verified"):
+            receipt["event"] = "verified"
+        elif receipt.get("event") in (None, "progress", "accepted"):
+            receipt["event"] = receipt.get("reply_state", "failed") if receipt.get("ok") else "failed"
         if self.args.get("save_receipt"):
             try:
                 path = m.JOBS / (self.job_id + ".receipt.json")

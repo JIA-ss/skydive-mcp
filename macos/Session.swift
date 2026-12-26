@@ -141,6 +141,23 @@ struct SessionControl: Decodable {
         let row = try current()
         if operation == "stop" {
             guard question == nil, stop() else { throw Problem("stop_unconfirmed") }
+            // The native Stop action may close a row as done/paused. A pause
+            // alone is ambiguous. Confirm the same bound row and idle UI twice.
+            var stable = 0
+            for _ in 0..<12 {
+                usleep(150000)
+                guard skydivePID() == writer, try db.highWater() == high,
+                      let ended = try db.lookup(original), ended.id == row.id,
+                      ended.submission_id == row.submission_id else { break }
+                if ended.state == "done" && ended.reason == "paused" && ended.hidden == false,
+                   state() == "idle", try db.scalar("SELECT NOT EXISTS(SELECT 1 FROM pending)") == 1 {
+                    stable += 1
+                    if stable == 2 { finish(["state": "stop_observed"]) }
+                } else {
+                    stable = 0
+                }
+                if ended.state == "user_takeover" || ended.reason == "user_takeover" { break }
+            }
             finish(["state": "cancellation_requested"])
         }
         guard operation == "steer", let instruction, instruction.utf16.count <= 1024,

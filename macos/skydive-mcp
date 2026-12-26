@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
-root=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd)
+root=$(CDPATH= cd -P "$(/usr/bin/dirname "$0")/.." && pwd)
 exec /usr/bin/python3 -I -B "$root/skydive_mcp.py" "$@"

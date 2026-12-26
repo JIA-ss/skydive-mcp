@@ -18,7 +18,7 @@ JOBS = Path.home() / "Library/Application Support/SkydiveMCP/jobs"
 sys.path.insert(0, str(DIST.parent))
 from macos.schema import TOOLS
 
-VERSION = "1.13.4"
+VERSION = "1.13.5"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TARGET = ("window_title", "target_pid", "expected_text", "expected_texts", "expected_control", "progress_markers")
 EXPECT = ("expected_text", "expected_texts", "expected_control")
@@ -97,6 +97,17 @@ def native(binary, *argv, payload=None, timeout=12):
                               stdin=subprocess.DEVNULL if payload is None else None,
                               encoding="utf-8", timeout=timeout, check=False)
         data = json.loads(proc.stdout)
+        if isinstance(data, dict) and binary == "skydive" and isinstance(data.get("error"), str):
+            # Only known, pre-submit failures can be classified. Do not expose CLI text.
+            error = {
+                "输入框未聚焦、已有草稿或正在工作": "composer_not_focused_or_busy",
+                "已有草稿或客户端状态变化，未派发": "composer_not_empty_or_busy",
+                "客户端忙或状态未知，未派发": "composer_busy",
+                "未检测到 Instructions 输入框，请点开 Skydive 的 Control computer 后重试，未派发": "composer_unavailable",
+                "有其他进程正在派发": "busy",
+            }.get(data["error"])
+            if error:
+                raise BridgeError(error)
         if not isinstance(data, dict) or ("state" not in data and "target_state" not in data):
             raise BridgeError("native_error")
         return data
@@ -218,6 +229,15 @@ def result(job_id, record, reply, session=None):
                 "first_command_after_creation_ms", "first_result_after_creation_ms", "native_hint", "native_file_count"):
         if key in reply:
             out[key] = reply[key]
+    if session is not None:
+        if reply.get("return_posted") is True:
+            elapsed = session.measured_ms(reply.get("return_uptime_ns"))
+            if elapsed is not None:
+                out["dispatch_ms"] = elapsed
+        if matched and "matched_ms" not in session.data:
+            elapsed = session.measured_ms(reply.get("matched_uptime_ns"))
+            if elapsed is not None:
+                out["matched_ms"] = elapsed
     if matched and state in ("failed", "result", "question") and "text" in reply:
         out["reply_text"] = reply["text"]
     return out

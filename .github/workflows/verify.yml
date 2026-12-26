@@ -29,3 +29,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'Bridge tests failed' }
           ./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"
           python -B -m unittest discover -s qa -p 'test_*.py'
+      - name: Benchmark stdio MCP startup and status
+        shell: pwsh
+        run: python -B qa/bench_stdio.py --launcher dist/SkydiveMCP.exe --samples 7 --output dist/windows-timings.json
+      - name: Package Windows release archives
+        shell: pwsh
+        run: python -B qa/package_windows.py
+      - name: Upload Windows delivery artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-delivery
+          if-no-files-found: error
+          path: |
+            dist/skydive-mcp-*-windows-*.zip
+            dist/windows-timings.json

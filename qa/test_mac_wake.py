@@ -630,7 +630,8 @@ exit 7
 
         # Permissive jobs_dir rejected.
         bad_dir = self.root / "public-jobs"
-        bad_dir.mkdir(mode=0o755)
+        bad_dir.mkdir()
+        bad_dir.chmod(0o755)  # Irrespective of the test runner's umask.
         (bad_dir / fresh).write_text("{}", encoding="utf-8")
         (bad_dir / fresh).chmod(0o600)
         self.assertEqual(

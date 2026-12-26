@@ -4,6 +4,8 @@
 
 Skydive 会看到桌面、操作前台并消耗用量。先关闭敏感内容，保持桌面解锁，不要同时使用键鼠。不要传入凭据或机密。目标检查和提示词无法提供操作系统级隔离。可随时通过 Skydive 的 Stop 接管。
 
+[macOS Apple Silicon 运行包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.5/skydive-mcp-1.13.5-macos-arm64.zip) · [Windows x64 运行包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.5/skydive-mcp-1.13.5-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.5)
+
 ## macOS 快速开始
 
 安装 Xcode 命令行工具，在 macOS 26+ 上打开 ChatGPT 桌面版的 Skydive 文字输入框并保持空白。使用 Mac 压缩包时，解压后完整保留目录，在解压目录运行 `dist/skydive-mcp --doctor`。从源码构建时，在仓库根目录运行以下命令。
@@ -23,6 +25,8 @@ Mac 版的 `skydive_status` 报告 `execution_surface=shared_desktop`、`foregro
 
 桥接在输入前保存票据关联，输入后重新定位编辑框并连续检查完整文字与焦点。只有原窗口、任务库和输入内容仍一致时才发送一次回车。遇到 `draft_unsubmitted`，检查 `submit_blocker` 和原任务，保留草稿。`return_posted=true` 仅表示已投递按键，任务是否被原生客户端接收须看 `request_matched`。若草稿后来被提交，使用原编号查询，`late_submission=true` 表示后来才读到匹配记录。不要自动补按回车或重新派发。
 
+Mac 版 1.13.5 在原生输入框失焦时只尝试恢复同一空白输入框。输入后遇到短暂的连接状态，会在原任务库、窗口和带标记草稿均未变时等待恢复空闲。核验失败时保留草稿，不会补发。收到 `cancellation_requested` 后继续查询原任务。原生停止可能留下暂停记录，仅当本次停止动作已确认、相同任务已结束且队列与界面持续空闲时，才把这种记录标成 `confirmed_stopped=true`。单独出现 `paused` 不足以判定停止。
+
 ### 主 AI 协调，Skydive 自主执行
 
 主 AI 明确目标、输入、权限边界和验收条件。Skydive 自己观察界面，规划并执行中间步骤。持续任务优先使用 `skydive_send(wait_ms=0)`，主 AI 保持原连接，通过 `skydive_result` 追踪进度，处理提问、异常和接管，最后核对接收端结果。Mac 同一用户的多个 MCP 进程共用桌面锁，覆盖派发、执行、验收和串联步骤。
@@ -41,9 +45,11 @@ Mac 的 `--stdio` 支持 `--warm-once` 只读就绪检查和 `--notify` 本地�
 
 Mac 端依赖系统辅助功能、原生任务库和可见面板，功能可用性随宿主权限和客户端版本变化。仅在 `steer_supported` 和 `session_modes` 支持时请求会话模式。补充或停止前需核对原任务、当前原生会话及队列。无法确认时检查原生界面，需要立即停止时直接使用 Skydive 的 Stop。原生设置的保存值和当前运行档位是不同证据。Windows 的面板助手、安装器和权限细节见下文。
 
-## Windows v1.13.4
+## Windows v1.13.5
 
-[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.4/skydive-mcp-1.13.4-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.4) · [Windows 使用说明](RESIDENT.md)
+本版保留原有 Windows 桌面行为。Windows CI 在打包前执行离线回归和只读启动计时。下列面板说明同样适用于上一版。
+
+[下载 Windows x64 桥接包](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.5/skydive-mcp-1.13.5-windows-x64.zip) · [版本说明和校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.5) · [Windows 使用说明](RESIDENT.md)
 
 Windows 交互提问会先核对任务是否仍在等待，再给出答复编号。问题发生变化时，旧编号立即失效。已结束的任务仍会传回问题。这个检查只用于交互提问。窗口激活受阻和提交后实际观察到目标回到前台的时间可查任务回执。
 
@@ -105,6 +111,12 @@ Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本�
 - macOS 离线测试运行 `make test`。`make test-composer` 对无窗口测试子进程投递合成文字和回车，核验实际接收次数，不会向 Skydive 提交任务。`make test-window` 会打开本地 AppKit 测试窗口，切换前台、检查控件和标注，并在专用窗口内输入随机码、点击一次。需要辅助功能权限。两者都不提交 Skydive 任务。CI 只做构建和离线检查。明确允许真实屏幕共享和用量消耗时，可运行 `python3 -B qa/mac_live.py --live`。它仅提交一次随机题，核对原生回执、输入内容、点击次数和窗口结果。用 `make package` 生成当前架构的本地包和 SHA-256 校验文件。
 - Windows 可选的真实验证要求已安装 Codex CLI 和通用技能。执行 `python qa/codex_host.py --verify-local` 检查发现和状态。仅在允许真实操作桌面及消耗用量时追加 `--live`。测试窗口生成随机数字和隐藏的验收标签，核对一次点击、输入内容及独立回传。
 - 移除时先结束任务，注销 MCP，移除所建的技能链接及本地构建产物。无需变更官方客户端。
+
+### 端到端测试与计时
+
+- 两端均可运行 `python3 -B qa/bench_stdio.py --launcher dist/skydive-mcp --samples 7 --output dist/timing.json`，Windows 将启动器路径改为 `dist/SkydiveMCP.exe`。只测新进程初始化、工具发现、首次与同连接状态查询，保留每次耗时及就绪状态。
+- Mac 真实验收仅在允许占用前台、共享屏幕和使用额度时运行 `python3 -B qa/mac_flows.py --live --case self`。每次只运行一个场景。可选 `send`、`draft`、`cancel`、`warmup`、`live`、`chain`。正常任务同时核对原生关联和独立测试窗口，结束后再从新进程读取原任务。任何失败先查明原任务结果，严禁批量重试。
+- 从 Mac 版 1.13.5 起，`dispatch_ms` 表示完成回车调用，`matched_ms` 表示首次查到匹配的原生任务。旧版的发送耗时包含了等待回执的时间。自测另报 `first_input_ms` 和 `first_click_ms`，来自练习窗口实际收到的事件。以上字段均从桥接任务创建时计时，未观测到的字段会省略。首条命令时间从原生记录创建开始计算，可能只是观察。
 
 ## 来源与同步
 

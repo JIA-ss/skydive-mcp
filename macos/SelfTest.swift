@@ -17,6 +17,8 @@ private struct ProofPayload: Encodable {
     let verified: Bool
     let click_count: Int
     let input_exact: Bool
+    let first_input_uptime_ns: UInt64?
+    let first_click_uptime_ns: UInt64?
 }
 
 private func randomBytes(_ count: Int) -> [UInt8] {
@@ -100,6 +102,8 @@ private final class SelfTestApp: NSObject, NSApplicationDelegate, NSWindowDelega
     private var countdownLabel: NSTextField!
     private var countdownTimer: Timer?
 
+    private var firstInput: UInt64?
+    private var firstClick: UInt64?
     private var clickCount = 0
     private var lastClickInputExact = false
     private var verified = false
@@ -233,6 +237,8 @@ private final class SelfTestApp: NSObject, NSApplicationDelegate, NSWindowDelega
         field.setAccessibilityLabel("测试码 Test code")
         card.addSubview(field)
         self.inputField = field
+        NotificationCenter.default.addObserver(self, selector: #selector(textChanged),
+                                               name: NSControl.textDidChangeNotification, object: field)
 
         let button = NSButton(frame: NSRect(x: 442, y: 118, width: 178, height: 52))
         button.title = "验证  Verify"
@@ -280,8 +286,15 @@ private final class SelfTestApp: NSObject, NSApplicationDelegate, NSWindowDelega
         self.window = win
     }
 
+    @objc private func textChanged() {
+        if firstInput == nil && !inputField.stringValue.isEmpty {
+            firstInput = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        }
+    }
+
     @objc private func verifyClicked() {
         guard !didFinish else { return }
+        if firstClick == nil { firstClick = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
         clickCount += 1
         let exact = (inputField.stringValue == code)
         lastClickInputExact = exact
@@ -352,7 +365,9 @@ private final class SelfTestApp: NSObject, NSApplicationDelegate, NSWindowDelega
         let proof = ProofPayload(
             verified: verified && clickCount == 1 && inputExact,
             click_count: clickCount,
-            input_exact: inputExact
+            input_exact: inputExact,
+            first_input_uptime_ns: firstInput,
+            first_click_uptime_ns: firstClick
         )
         emitJSON(proof)
         window?.orderOut(nil)

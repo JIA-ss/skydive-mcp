@@ -52,7 +52,7 @@ try:
     check=rpc(5,'mcpServer/tool/call',{'threadId':thread['thread']['id'],'server':'skydive','tool':'skydive_status','arguments':{}})
     result['temporary_thread_status']=json.loads(check['content'][0]['text'])
     assert (result['temporary_thread_status']['can_request'] or result['temporary_thread_status'].get('no_uac')) and not check.get('isError')
-    assert result['temporary_thread_status']['bridge_version']=='1.13.4'
+    assert result['temporary_thread_status']['bridge_version']=='1.13.5'
     result['no_model_turn']=True
     print('Native host status',result['temporary_thread_status'],flush=True)
     if '--live' in sys.argv:

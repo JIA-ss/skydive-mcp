@@ -46,10 +46,17 @@ private func testComposerGate() {
         precondition(test.observe(value: wrong, focused: true, phase: "idle") == .stop)
         precondition(test.reason == "draft_changed")
     }
-    for phase in ["working", "active"] {
-        var test = ComposerGate(expected: text)
-        precondition(test.observe(value: text, focused: true, phase: phase) == .stop)
+    var busy = ComposerGate(expected: text)
+    precondition(busy.observe(value: text, focused: true, phase: "working") == .stop)
+    for _ in 0..<3 {
+        precondition(busy.observe(value: text, focused: true, phase: "active") == .wait)
     }
+    precondition(busy.busySamples == 3)
+    precondition(busy.observe(value: text, focused: true, phase: "idle") == .wait)
+    precondition(busy.observe(value: text, focused: true, phase: "idle") == .ready)
+    precondition(busy.observe(value: "", focused: true, phase: "idle") == .stop)
+    precondition(busy.observe(value: text, focused: false, phase: "active") == .stop)
+    precondition(busy.observe(value: text, focused: false, phase: "idle") == .stop)
     var live = ComposerGate(expected: text)
     precondition(live.observe(value: text, focused: true, phase: "active", steering: true) == .wait)
     precondition(live.observe(value: text, focused: true, phase: "working", steering: true) == .ready)

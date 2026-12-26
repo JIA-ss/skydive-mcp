@@ -53,6 +53,7 @@ struct ComposerGate {
     private(set) var reason = "composer_unavailable"
     private var exactSeen = false
     private var previousReady = false
+    private(set) var busySamples = 0
 
     init(expected: String) { self.expected = expected }
 
@@ -61,8 +62,25 @@ struct ComposerGate {
         previousReady = false
         let expectedPhase = steering ? (phase == "active" || phase == "working") : phase == "idle"
         guard expectedPhase else {
-            reason = phase == "unknown" ? "composer_state_unknown" : "session_changed"
-            return phase == "unknown" ? .wait : .stop
+            if phase == "unknown" {
+                reason = "composer_state_unknown"
+                return .wait
+            }
+            reason = "session_changed"
+            // On reconnect the Stop menu can become enabled while the same
+            // tagged draft is still in the editor. Wait, but never submit into
+            // an active session. Any loss of ownership after this aborts.
+            if !steering, phase == "active", focused, let value,
+               value.utf8.elementsEqual(expected.utf8) {
+                exactSeen = true
+                busySamples += 1
+                return .wait
+            }
+            return .stop
+        }
+        if busySamples > 0 && (!focused || value == nil) {
+            reason = "composer_changed"
+            return .stop
         }
         guard let value else {
             reason = "composer_unavailable"
@@ -88,12 +106,17 @@ struct ComposerGate {
 extension MCPRequest {
     func sendOnce(_ text: String, ticket: Ticket, owner: pid_t, field: () -> E?,
                   state: () -> String, submit: () -> Void) {
+        var gate = ComposerGate(expected: text)
         func decline(_ reason: String) -> Never {
-            finish(["id": ticket.id, "state": "draft_unsubmitted", "reason": reason], 2)
+            finish(["id": ticket.id, "state": "draft_unsubmitted", "reason": reason,
+                    "composer_busy_samples": gate.busySamples], 2)
         }
         func storeReady() -> Bool {
             guard let db = try? TaskDB(), let high = try? db.highWater() else { return false }
             guard db.profile == ticket.profile, high == ticket.before else { decline("store_changed") }
+            if gate.busySamples > 0 {
+                guard (try? db.scalar("SELECT NOT EXISTS(SELECT 1 FROM pending)")) == 1 else { decline("store_changed") }
+            }
             return true
         }
         func checkWindow() {
@@ -102,11 +125,12 @@ extension MCPRequest {
             guard obs.target_state == "matched", !obs.observed else { decline("target_changed") }
         }
         let start = ProcessInfo.processInfo.systemUptime
-        var gate = ComposerGate(expected: text)
         var refocused = false
         var storeUnavailable = false
-        while ProcessInfo.processInfo.systemUptime - start < 2.5 {
-            usleep(65000)
+        // A newly focused launcher can briefly connect before the first Return.
+        // Allow that transition more time only with the exact, focused draft.
+        while ProcessInfo.processInfo.systemUptime - start < (gate.busySamples > 0 ? 8.0 : 2.5) {
+            usleep(gate.busySamples > 0 ? 140000 : 65000)
             checkCancellation()
             storeUnavailable = false
             let phase = state()
@@ -121,6 +145,11 @@ extension MCPRequest {
             case .stop:
                 decline(gate.reason)
             case .wait:
+                if phase == "active" {
+                    checkWindow()
+                    guard storeReady() else { decline("store_unavailable") }
+                    continue
+                }
                 // Refocus only our exact tagged draft in the original, otherwise idle session.
                 if !refocused, let input, focused == false, gate.reason == "composer_not_focused",
                    ProcessInfo.processInfo.systemUptime - start >= 0.5, WindowQuery.idle {
@@ -135,7 +164,12 @@ extension MCPRequest {
             case .ready:
                 checkWindow()
                 guard storeReady() else { storeUnavailable = true; continue }
-                guard state() == "idle" else { decline("session_changed") }
+                let finalPhase = state()
+                if finalPhase != "idle" {
+                    guard gate.observe(value: value, focused: focused == true, phase: finalPhase) == .wait
+                    else { decline(gate.reason) }
+                    continue
+                }
                 guard let input, let current = field(), CFEqual(input, current),
                       let actual = get(current, "Value") as? String,
                       get(current, "Focused") as? Bool == true else { continue }

@@ -385,6 +385,10 @@ if dispatch {
 } else if command != "status" || args.count != 1 { fail("参数错误，请查看 --help") }
 
 func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = nil) throws -> Never {
+  #if SKYDIVE_MCP
+  // poll() starts immediately after submitKey(). The lookup may take several seconds.
+  let posted = mcpRequest == nil ? nil : clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+  #endif
   let start = ProcessInfo.processInfo.systemUptime
   let until = start + (command == "send" ? 8 : 90)
   var grace: TimeInterval?
@@ -392,6 +396,9 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
     let now = ProcessInfo.processInfo.systemUptime
     var state = "unconfirmed"
     if let row = try store.lookup(ticket) {
+      #if SKYDIVE_MCP
+      let matched = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+      #endif
       if ticket.row == nil {
         ticket.row = row.id
         ticket.submission = row.submission_id
@@ -400,7 +407,11 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
       #if SKYDIVE_MCP
       if mcpRequest != nil || command == "result" {
         var snap = ticket.snapshot(store, row, mcpRequest != nil)
-        if mcpRequest != nil { snap["return_posted"] = true }
+        snap["matched_uptime_ns"] = matched
+        if let posted {
+          snap["return_posted"] = true
+          snap["return_uptime_ns"] = posted
+        }
         if snap["state"] as? String != "pending" || mcpWait == nil || now >= start + (mcpWait ?? 0) {
           finish(snap)
         }
@@ -438,7 +449,7 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
     if command == "result" || now > until || now > (grace ?? .infinity) {
       if state == "pending" && command != "result" { state = "timeout" }
       #if SKYDIVE_MCP
-      if mcpRequest != nil { finish(["id":ticket.id, "state":state, "return_posted":true], 2) }
+      if let posted { finish(["id":ticket.id, "state":state, "return_posted":true, "return_uptime_ns":posted], 2) }
       #endif
       finish(["id": ticket.id, "state":state, "warning":"没有可核对的返回值，请复查，不要自动重发。"], 2)
     }
@@ -562,6 +573,7 @@ func run() throws -> Never {
       "draft":draft,"result_store":store != nil,"source":"skydive_task_title"]
     #if SKYDIVE_MCP
     report["session_schema"] = store?.supportsSessions ?? false
+    report["composer_focused"] = editor.flatMap { get($0, "Focused") as? Bool } ?? false
     report["input_idle"] = WindowQuery.idle
     report["foreground_required"] = true
     report["independent_input"] = false
@@ -612,9 +624,23 @@ func run() throws -> Never {
   else { fail("已有草稿或客户端状态变化，未派发") }
   if get(input, "Focused") as? Bool == false {
     AXUIElementSetAttributeValue(input, "AXFocused" as CFString, kCFBooleanTrue)
-    for _ in 0..<10 {
+    for attempt in 0..<15 {
       usleep(50000)
-      if get(input, "Focused") as? Bool == true { break }
+      guard let current = field(), get(current, "Value") as? String == "" else { break }
+      if get(current, "Focused") as? Bool == true { break }
+      #if SKYDIVE_MCP
+      if attempt == 3, let request = mcpRequest {
+        // After Stop, setting AXFocused may be acknowledged without acquiring focus.
+        // Only press the original empty Instructions area, never a neighbouring button.
+        request.checkTarget()
+        var pid: pid_t = 0
+        guard state() == "idle", CFEqual(current, input), isComposer(current),
+              AXUIElementGetPid(current, &pid) == .success, pid == apps[0].processIdentifier,
+              get(current, "Value") as? String == "", get(current, "Focused") as? Bool == false
+        else { break }
+        _ = press(current)
+      }
+      #endif
     }
   }
   guard let e = field(), (get(e, "Value") as? String) == "", get(e, "Focused") as? Bool == true,
