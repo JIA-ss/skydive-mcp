@@ -73,6 +73,10 @@ struct Record: Codable {
   let state: String
   let title: String?
   let reason: String?
+  #if SKYDIVE_MCP
+  let created: Double?
+  let hidden: Bool?
+  #endif
 }
 
 // The original request and reply stay in the client. Store only correlation metadata.
@@ -198,13 +202,13 @@ final class TaskDB {
     else { throw Self.invalid }
   }
   deinit { sqlite3_close(db) }
-  private func prepare(_ sql: String) throws -> OpaquePointer {
+  func prepare(_ sql: String) throws -> OpaquePointer {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let result = stmt
     else { throw Self.invalid }
     return result
   }
-  private func scalar(_ sql: String) throws -> Int64 {
+  func scalar(_ sql: String) throws -> Int64 {
     let stmt = try prepare(sql)
     defer { sqlite3_finalize(stmt) }
     guard sqlite3_step(stmt) == SQLITE_ROW else { throw Self.invalid }
@@ -256,8 +260,12 @@ func shouldCapture(_ requested: Bool, _ record: Record, _ status: String) -> Boo
 
 #if SKYDIVE_TESTS
 umask(0o077)
+#if SKYDIVE_MCP
+try testMCPDispatch()
+#else
 testComposer()
 try testStore()
+#endif
 #else
 func capture(_ id: String, target: String, idle: () -> Bool) -> Never {
   let dir = ticketDir
@@ -300,7 +308,24 @@ func capture(_ id: String, target: String, idle: () -> Bool) -> Never {
   }
 }
 
+#if SKYDIVE_MCP
+let rawArgs = Array(CommandLine.arguments.dropFirst())
+let control: SessionControl? = {
+  guard rawArgs == ["--mcp-control"] else { return nil }
+  guard let input = try? JSONDecoder().decode(SessionControl.self, from: FileHandle.standardInput.readDataToEndOfFile())
+  else { fail("invalid_control") }
+  return input
+}()
+let mcpRequest = (rawArgs == ["send", "--mcp"] || rawArgs == ["run", "--mcp"]) ? MCPRequest.read() : nil
+let mcpWait: TimeInterval? = {
+  guard rawArgs.count == 4, rawArgs[0] == "result", rawArgs[2] == "--wait-ms" else { return nil }
+  guard let ms = Int(rawArgs[3]), (0...45000).contains(ms) else { fail("invalid_wait_ms") }
+  return Double(ms) / 1000
+}()
+let args = control != nil ? ["send", "control"] : mcpRequest.map { [rawArgs[0], $0.task] } ?? (mcpWait == nil ? rawArgs : Array(rawArgs.prefix(2)))
+#else
 let args = Array(CommandLine.arguments.dropFirst())
+#endif
 let command = args.first ?? "help"
 if command == "--version" { finish(["version": version]) }
 if ["help","--help","-h"].contains(command) {
@@ -317,8 +342,13 @@ if frame {
 if dispatch {
   guard frame || args.count == 2 || urlMode else { fail("参数错误，请查看 --help") }
   let task = args.last!
+  #if SKYDIVE_MCP
+  let inputLimit = mcpRequest == nil ? 800 : 1024
+  #else
+  let inputLimit = 800
+  #endif
   guard !task.isEmpty, task.trimmingCharacters(in: .whitespacesAndNewlines) == task,
-    !task.hasPrefix("--"), task.utf16.count <= 800,
+    !task.hasPrefix("--"), task.utf16.count <= inputLimit,
     task.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
   else { fail("请输入不含首尾空格的单行任务，最长 800 个 UTF-16 单元") }
 } else if ["result","wait"].contains(command) {
@@ -326,7 +356,8 @@ if dispatch {
 } else if command != "status" || args.count != 1 { fail("参数错误，请查看 --help") }
 
 func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = nil) throws -> Never {
-  let until = ProcessInfo.processInfo.systemUptime + (command == "send" ? 8 : 90)
+  let start = ProcessInfo.processInfo.systemUptime
+  let until = start + (command == "send" ? 8 : 90)
   var grace: TimeInterval?
   while true {
     let now = ProcessInfo.processInfo.systemUptime
@@ -337,6 +368,14 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
         ticket.submission = row.submission_id
         try ticket.save(first: false)
       }
+      #if SKYDIVE_MCP
+      if mcpRequest != nil || command == "result" {
+        let snap = ticket.snapshot(store, row, mcpRequest != nil)
+        if snap["state"] as? String != "pending" || mcpWait == nil || now >= start + (mcpWait ?? 0) {
+          finish(snap)
+        }
+      }
+      #endif
       let (status, value) = ticket.decode(row)
       state = status
       if shouldCapture(frame, row, state), let idle {
@@ -357,6 +396,15 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
       }
       if state == "unverified" && grace == nil { grace = now + 2.5 }
     }
+    #if SKYDIVE_MCP
+    if let wait = mcpWait, state == "pending" {
+      let left = start + wait - ProcessInfo.processInfo.systemUptime
+      if left > 0 {
+        Thread.sleep(forTimeInterval: min(left, 0.32))
+        continue
+      }
+    }
+    #endif
     if command == "result" || now > until || now > (grace ?? .infinity) {
       if state == "pending" && command != "result" { state = "timeout" }
       finish(["id": ticket.id, "state":state, "warning":"没有可核对的返回值，请复查，不要自动重发。"], 2)
@@ -482,11 +530,26 @@ func run() throws -> Never {
     let editor = field()
     let draft = editor.map { !str($0, "Value").isEmpty } ?? false
     let show = menus().contains { str($0,"Title") == "Show Composer" && get($0,"Enabled") as? Bool == true }
-    finish(["state":status,"composer":editor != nil,"accessibility":trusted,
+    #if SKYDIVE_MCP
+    let sessions = store?.supportsSessions ?? false
+    #else
+    let sessions = false
+    #endif
+    finish(["state":status,"composer":editor != nil,"accessibility":trusted,"session_schema":sessions,
       "ready":store != nil && status == "idle" && !draft && (editor != nil || show),
       "draft":draft,"result_store":store != nil,"source":"skydive_task_title"])
   }
   guard let db = store else { throw TaskDB.invalid }
+  #if SKYDIVE_MCP
+  if let control {
+    try control.perform(db, writer: apps[0].processIdentifier, state: state, stop: {
+      guard let button = menus().first(where: { str($0, "Title") == "Stop Skydive" }),
+            get(button, "Enabled") as? Bool == true else { return false }
+      return press(button)
+    }, field: field, typeText: typeText, submit: submitKey)
+  }
+  mcpRequest?.checkTarget()
+  #endif
   var triedShow = false
   var triedRaise = false
   opening: for attempt in 0..<40 {
@@ -528,12 +591,28 @@ func run() throws -> Never {
     state() == "idle"
   else { fail("输入框未聚焦、已有草稿或正在工作") }
   var (ticket, text) = try Ticket.make(args.last!, url: urlMode, store: db)
+  #if SKYDIVE_MCP
+  if let request = mcpRequest {
+    text = request.task + " 任务标题格式「OK 简短结果 " + ticket.tag + "」。缺信息用 ASK 和简短问题，失败用 NO 和简短原因。保留空格与末尾标记。禁止把回执输入应用、朗读或外发。"
+    guard text.utf16.count <= 1024 else { finish(["state": "instruction_too_long"], 2) }
+    ticket = Ticket(id: ticket.id, profile: ticket.profile, before: ticket.before,
+                    requestHash: hashText(text), tag: ticket.tag, url: false)
+    request.checkCancellation()
+  }
+  #endif
   try ticket.save(first: true)
   typeText(text)
   usleep(200000)
+  #if SKYDIVE_MCP
+  mcpRequest?.checkTarget()
+  #endif
   guard try TaskDB().profile == db.profile else { fail("任务库已切换，未提交，请检查草稿") }
   guard state() == "idle", str(e, "Value").utf8.elementsEqual(text.utf8),
     get(e, "Focused") as? Bool == true else { fail("输入校验失败，未按回车，请检查草稿") }
+  #if SKYDIVE_MCP
+  try mcpRequest?.save(ticket.id)
+  mcpRequest?.checkCancellation()
+  #endif
   submitKey()
   do {
     try poll(db, &ticket) { rowID in
