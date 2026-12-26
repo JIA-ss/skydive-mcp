@@ -37,8 +37,8 @@ dist/skydive-mcp: macos/skydive-mcp Makefile
 doctor: all
 	dist/skydive-mcp --doctor
 
-dist/dispatch-tests: $(BRIDGE_SOURCES) qa/MacDispatchTests.swift Makefile
-	xcrun swiftc -D SKYDIVE_TESTS -D SKYDIVE_MCP $(BRIDGE_SOURCES) qa/MacDispatchTests.swift -o $@
+dist/dispatch-tests: $(BRIDGE_SOURCES) qa/MacDispatchTests.swift qa/MacComposerEvents.swift Makefile
+	xcrun swiftc -D SKYDIVE_TESTS -D SKYDIVE_MCP $(BRIDGE_SOURCES) qa/MacDispatchTests.swift qa/MacComposerEvents.swift -o $@
 
 test: all dist/dispatch-tests dist/extras-tests
 	$(MAKE) -C vendor/skydive-cli test
@@ -59,3 +59,9 @@ dist/mac-exercise: qa/MacExercise.swift
 .PHONY: package
 package: all
 	$(PYTHON) -B macos/package.py
+
+
+# Opt-in real key delivery to a private child without a visible desktop window.
+.PHONY: test-composer
+test-composer: dist/dispatch-tests
+	dist/dispatch-tests --test-composer

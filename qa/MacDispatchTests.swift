@@ -1,6 +1,11 @@
 import Foundation
 
 func testMCPDispatch() throws {
+    if CommandLine.arguments.count > 1 {
+        try checkComposerEvents()
+        return
+    }
+    testComposerGate()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -24,4 +29,38 @@ func testMCPDispatch() throws {
     precondition(stored["target_pid"] as? Int == 42 && stored["window_title"] as? String == "Fixture")
     precondition(stored["expected_texts"] as? [String] == ["Skydive", "核验通过"])
     print("PASS private, exclusive MCP receipt without instruction text")
+}
+
+private func testComposerGate() {
+    let text = "核对 😀 café 01234567"
+    var gate = ComposerGate(expected: text)
+    precondition(gate.observe(value: nil, focused: false, phase: "idle") == .wait)
+    precondition(gate.observe(value: "核对", focused: true, phase: "idle") == .wait)
+    precondition(gate.observe(value: text, focused: false, phase: "idle") == .wait)
+    precondition(gate.observe(value: text, focused: true, phase: "idle") == .wait)
+    precondition(gate.observe(value: nil, focused: false, phase: "unknown") == .wait)
+    precondition(gate.observe(value: text, focused: true, phase: "idle") == .wait)
+    precondition(gate.observe(value: text, focused: true, phase: "idle") == .ready)
+    for wrong in ["completely different", text + "!", text.decomposedStringWithCanonicalMapping] {
+        var test = ComposerGate(expected: text)
+        precondition(test.observe(value: wrong, focused: true, phase: "idle") == .stop)
+        precondition(test.reason == "draft_changed")
+    }
+    for phase in ["working", "active"] {
+        var test = ComposerGate(expected: text)
+        precondition(test.observe(value: text, focused: true, phase: phase) == .stop)
+    }
+    var live = ComposerGate(expected: text)
+    precondition(live.observe(value: text, focused: true, phase: "active", steering: true) == .wait)
+    precondition(live.observe(value: text, focused: true, phase: "working", steering: true) == .ready)
+    precondition(live.observe(value: text, focused: true, phase: "idle", steering: true) == .stop)
+    var edited = ComposerGate(expected: text)
+    _ = edited.observe(value: text, focused: true, phase: "idle")
+    precondition(edited.observe(value: "核对", focused: true, phase: "idle") == .stop)
+    var blurred = ComposerGate(expected: text)
+    for _ in 0..<6 {
+        precondition(blurred.observe(value: text, focused: false, phase: "idle") == .wait)
+    }
+    precondition(blurred.reason == "composer_not_focused")
+    print("PASS late draft, focus, changed text, active session and exact UTF-8 checks")
 }

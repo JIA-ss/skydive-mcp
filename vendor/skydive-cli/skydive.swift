@@ -258,6 +258,35 @@ func shouldCapture(_ requested: Bool, _ record: Record, _ status: String) -> Boo
   requested && record.state == "done" && status != "failed"
 }
 
+// Keyboard events are scoped to the selected process, never the global keyboard stream.
+struct ComposerKeyboard {
+  let pid: pid_t
+  func submitKey() {
+    for down in [true, false] {
+      let ev = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)!
+      ev.flags = []
+      ev.postToPid(pid)
+    }
+  }
+  func typeText(_ text: String) {
+    let u = Array(text.utf16)
+    var i = 0
+    while i < u.count {
+      var end = min(i + 16, u.count)
+      if end < u.count && (0xD800...0xDBFF).contains(u[end - 1]) { end -= 1 }
+      let part = Array(u[i..<end])
+      i = end
+      for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
+        e.flags = []
+        if down { e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part) }
+        e.postToPid(pid)
+      }
+      usleep(25000)
+    }
+  }
+}
+
 #if SKYDIVE_TESTS
 umask(0o077)
 #if SKYDIVE_MCP
@@ -370,7 +399,8 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
       }
       #if SKYDIVE_MCP
       if mcpRequest != nil || command == "result" {
-        let snap = ticket.snapshot(store, row, mcpRequest != nil)
+        var snap = ticket.snapshot(store, row, mcpRequest != nil)
+        if mcpRequest != nil { snap["return_posted"] = true }
         if snap["state"] as? String != "pending" || mcpWait == nil || now >= start + (mcpWait ?? 0) {
           finish(snap)
         }
@@ -407,6 +437,9 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
     #endif
     if command == "result" || now > until || now > (grace ?? .infinity) {
       if state == "pending" && command != "result" { state = "timeout" }
+      #if SKYDIVE_MCP
+      if mcpRequest != nil { finish(["id":ticket.id, "state":state, "return_posted":true], 2) }
+      #endif
       finish(["id": ticket.id, "state":state, "warning":"没有可核对的返回值，请复查，不要自动重发。"], 2)
     }
     usleep(320000)
@@ -488,33 +521,27 @@ func run() throws -> Never {
   }
 
   func field() -> E? {
-    nodes().first(where: isComposer) ?? fieldAtLauncher()
+    #if SKYDIVE_MCP
+    let inputs = nodes().filter(isComposer)
+    guard inputs.count < 2 else { return nil }
+    return inputs.first ?? fieldAtLauncher()
+    #else
+    return nodes().first(where: isComposer) ?? fieldAtLauncher()
+    #endif
   }
 
-  func submitKey() {
-    for down in [true, false] {
-      let ev = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)!
-      ev.flags = []
-      ev.postToPid(apps[0].processIdentifier)
-    }
+  let keyboard = ComposerKeyboard(pid: apps[0].processIdentifier)
+  let submitKey = keyboard.submitKey
+  let typeText = keyboard.typeText
+  func submitLegacy(_ e: E, _ text: String) throws {
+    typeText(text)
+    usleep(200000)
+    guard try TaskDB().profile == store?.profile else { fail("任务库已切换，未提交，请检查草稿") }
+    guard state() == "idle", str(e, "Value").utf8.elementsEqual(text.utf8),
+      get(e, "Focused") as? Bool == true else { fail("输入校验失败，未按回车，请检查草稿") }
+    submitKey()
   }
-  func typeText(_ text: String) {
-    let u = Array(text.utf16)
-    var i = 0
-    while i < u.count {
-      var end = min(i + 16, u.count)
-      if end < u.count && (0xD800...0xDBFF).contains(u[end - 1]) { end -= 1 }
-      let part = Array(u[i..<end])
-      i = end
-      for down in [true, false] {
-        let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
-        e.flags = []
-        if down { e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part) }
-        e.postToPid(apps[0].processIdentifier)
-      }
-      usleep(25000)
-    }
-  }
+
   func state() -> String {
     let ns = nodes()
     if ns.contains(where: { str($0, "Role") == "AXUnknown" && label($0) == "Working" }) {
@@ -530,14 +557,17 @@ func run() throws -> Never {
     let editor = field()
     let draft = editor.map { !str($0, "Value").isEmpty } ?? false
     let show = menus().contains { str($0,"Title") == "Show Composer" && get($0,"Enabled") as? Bool == true }
-    #if SKYDIVE_MCP
-    let sessions = store?.supportsSessions ?? false
-    #else
-    let sessions = false
-    #endif
-    finish(["state":status,"composer":editor != nil,"accessibility":trusted,"session_schema":sessions,
+    var report: [String: Any] = ["state":status,"composer":editor != nil,"accessibility":trusted,
       "ready":store != nil && status == "idle" && !draft && (editor != nil || show),
-      "draft":draft,"result_store":store != nil,"source":"skydive_task_title"])
+      "draft":draft,"result_store":store != nil,"source":"skydive_task_title"]
+    #if SKYDIVE_MCP
+    report["session_schema"] = store?.supportsSessions ?? false
+    report["input_idle"] = WindowQuery.idle
+    report["foreground_required"] = true
+    report["independent_input"] = false
+    report["execution_surface"] = "shared_desktop"
+    #endif
+    finish(report)
   }
   guard let db = store else { throw TaskDB.invalid }
   #if SKYDIVE_MCP
@@ -601,25 +631,35 @@ func run() throws -> Never {
   }
   #endif
   try ticket.save(first: true)
-  typeText(text)
-  usleep(200000)
   #if SKYDIVE_MCP
-  mcpRequest?.checkTarget()
+  if let request = mcpRequest {
+    // A failed receipt write must never strand an untraceable draft in the composer.
+    do { try request.save(ticket.id) }
+    catch { finish(["state": "receipt_unavailable"], 2) }
+    request.checkTarget()
+    guard state() == "idle", let current = field(), CFEqual(e, current),
+          get(current, "Value") as? String == "", get(current, "Focused") as? Bool == true
+    else { finish(["state": "composer_changed"], 2) }
+    typeText(text)
+    request.sendOnce(text, ticket: ticket, owner: apps[0].processIdentifier,
+                     field: field, state: state, submit: submitKey)
+  } else {
+    try submitLegacy(e, text)
+  }
+  #else
+  try submitLegacy(e, text)
   #endif
-  guard try TaskDB().profile == db.profile else { fail("任务库已切换，未提交，请检查草稿") }
-  guard state() == "idle", str(e, "Value").utf8.elementsEqual(text.utf8),
-    get(e, "Focused") as? Bool == true else { fail("输入校验失败，未按回车，请检查草稿") }
-  #if SKYDIVE_MCP
-  try mcpRequest?.save(ticket.id)
-  mcpRequest?.checkCancellation()
-  #endif
-  submitKey()
   do {
     try poll(db, &ticket) { rowID in
       state() == "idle" && (try? TaskDB().profile) == db.profile && (try? db.highWater()) == rowID
     }
   }
-  catch { finish(["id":ticket.id,"state":"unconfirmed","error":error.localizedDescription],2) }
+  catch {
+    #if SKYDIVE_MCP
+    if mcpRequest != nil { finish(["id":ticket.id,"state":"unconfirmed","return_posted":true],2) }
+    #endif
+    finish(["id":ticket.id,"state":"unconfirmed","error":error.localizedDescription],2)
+  }
 }
 do { try run() } catch { fail(error.localizedDescription) }
 #endif

@@ -64,7 +64,7 @@ class Resident(unittest.TestCase):
             ticket = args[1]
         if self.state == "result":
             self.visible.add(self.payloads[-1]["target"]["window_title"])
-        reply = dict(state=self.state, id=ticket, request_matched=True, text=self.text,
+        reply = dict(state=self.state, id=ticket, request_matched=self.state not in ("unconfirmed", "draft_unsubmitted"), text=self.text,
                      native_commands=1, native_results=1)
         if self.state == "failed" and self.actions:
             reply["confirmed_stopped"] = True
@@ -104,6 +104,24 @@ class Resident(unittest.TestCase):
             self.assertNotIn("Select one", raw)
             self.assertNotIn("Hello", raw)
         self.assertEqual(len(self.call("inbox")["jobs"]), 2)
+
+    def test_manual_submission_is_read_back_without_a_second_send(self):
+        self.state = "draft_unsubmitted"
+        first = self.call("send", **self.args)
+        self.assertEqual(first["state"], "draft_unsubmitted")
+        self.assertFalse(first["return_posted"])
+        self.state = "unconfirmed"
+        self.assertFalse(self.call("result", job_id=first["job_id"])["submitted"])
+        self.state = "result"
+        for reader in (self.conn, Connection(m)):
+            receipt = reader.handle("skydive_result", dict(job_id=first["job_id"]))
+            self.assertTrue(receipt["request_matched"] and receipt["late_submission"])
+            self.assertFalse(receipt["return_posted"] or receipt["retry_safe"] or receipt["steer_ready"])
+        self.state = "failed"
+        failed = self.call("result", job_id=first["job_id"])
+        self.assertEqual(failed["event"], "failed")
+        self.assertFalse(failed["ok"] or failed["return_posted"])
+        self.assertEqual(len(self.payloads), 1)
 
     def test_late_native_record_keeps_original_handle(self):
         self.state = "unconfirmed"

@@ -279,7 +279,7 @@ class Job:
                 if receipt["state"] in ("unconfirmed", "native_unavailable_or_timed_out", "native_error"):
                     if not (self.m.JOBS / self.job_id).is_file() or time.monotonic() >= confirm_until:
                         return receipt
-                    receipt = dict(state="confirming", reply_state="unconfirmed", finished=False,
+                    receipt.update(state="confirming", reply_state="unconfirmed", finished=False,
                                    ok=True, request_matched=False, next_action="wait_for_event", retry_safe=False)
                 if receipt.get("reply_state") in ("submitted", "result", "pending", "question", "failed"):
                     receipt["submitted"] = True
@@ -341,7 +341,8 @@ class Job:
                 receipt["click_count"] = proof["click_count"]
                 receipt["input_exact"] = proof["input_exact"]
                 if not proof["verified"] or not receipt.get("verified"):
-                    receipt.update(ok=False, verified=False, operation_ok=False, state="self_test_failed", next_action="inspect")
+                    if receipt.get("state") != "draft_unsubmitted":
+                        receipt.update(ok=False, verified=False, operation_ok=False, state="self_test_failed", next_action="inspect")
             except Exception:
                 receipt = rejected("proof_unavailable")
             finally:
@@ -566,12 +567,30 @@ class Connection:
                 if not self.active:
                     self.release()
 
+    def check_late_submission(self, previous):
+        # A person can submit a preserved draft after the worker has stopped.
+        # Only the original ticket can prove that. Never type, retry or grant control.
+        try:
+            current = self.m.read_result(previous["job_id"], 0)
+        except (self.m.BridgeError, OSError, ValueError):
+            return previous
+        if not current.get("request_matched"):
+            return previous
+        if current["reply_state"] == "question" and not safe_question(current.get("reply_text")):
+            current.pop("reply_text", None)
+        merged = dict(previous, **current)
+        merged.update(submitted=True, late_submission=True, steer_ready=False,
+                      event=current.get("event", current["reply_state"]))
+        return merged
+
     def lookup(self, args, report):
         token = args["job_id"]
         with self.lock:
             job = next((j for j in (self.active, self.last) if j and j.job_id == token), None)
         if job:
             out = job.wait(args.get("wait_ms", 0), args.get("after_progress"), args.get("include_timeline"), report)
+            if out.get("state") == "draft_unsubmitted":
+                return self.check_late_submission(out)
             if time.monotonic() >= getattr(job, "until", float("inf")):
                 out.pop("can_handoff", None)
                 out.pop("can_continue_question", None)
@@ -584,6 +603,8 @@ class Connection:
             disk.pop("timeline_truncated", None)
         if disk:
             disk["steer_ready"] = False
+            if disk.get("state") == "draft_unsubmitted":
+                return self.check_late_submission(disk)
             if disk.get("finished") and disk.get("state") not in ("timeout","unconfirmed","unverified"):
                 if disk.get("reply_state") in ("result","question","failed"):
                     try:

@@ -24,6 +24,10 @@ For ongoing tasks, use `skydive_send(wait_ms=0)` and keep the same connection. R
 
 Use the same 14-tool workflow on Windows and macOS 1.13.4. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
 
+On Mac, `execution_surface=shared_desktop` and `independent_input=false` mean that asynchronous work still shares the user's screen and input. If the user requires uninterrupted foreground use, stick to read-only checks or dedicated APIs. Do not activate a window, dispatch a task, start warmup or run a foreground self-test under that constraint. A mirrored screen does not isolate input.
+
+When `state=draft_unsubmitted`, report `submit_blocker`, preserve the draft and inspect the original job. `return_posted` only describes key delivery by the bridge. Require the matched native record to establish receipt. If `late_submission` is true, the original task was subsequently observed. Do not submit another copy or send another Return.
+
 ## Resident bridge
 
 - Check the exact target and dispatch in the same tool turn when possible. When the host supports composed calls, run status and send sequentially in one batch. Dispatch only after checking readiness and a unique match to the intended window and PID. Keep a ready panel open. Avoid repeated activation, status loops, one message per click and step-by-step narration. If focusing fails, diagnose the blocker and wait for a change before rechecking.

@@ -1,4 +1,5 @@
 import Foundation
+import ApplicationServices
 
 // Compiled only into the repository's MCP build of skydive-cli.
 struct MCPRequest: Decodable {
@@ -43,3 +44,108 @@ struct MCPRequest: Decodable {
         try data.write(to: directory.appendingPathComponent(job_id), options: .withoutOverwriting)
     }
 }
+
+// The launcher can rebuild its AX text area as a long instruction wraps. Never
+// hold the pre-typing AX element across that change or submit an edited draft.
+struct ComposerGate {
+    enum Decision { case wait, ready, stop }
+    let expected: String
+    private(set) var reason = "composer_unavailable"
+    private var exactSeen = false
+    private var previousReady = false
+
+    init(expected: String) { self.expected = expected }
+
+    mutating func observe(value: String?, focused: Bool, phase: String, steering: Bool = false) -> Decision {
+        let stable = previousReady
+        previousReady = false
+        let expectedPhase = steering ? (phase == "active" || phase == "working") : phase == "idle"
+        guard expectedPhase else {
+            reason = phase == "unknown" ? "composer_state_unknown" : "session_changed"
+            return phase == "unknown" ? .wait : .stop
+        }
+        guard let value else {
+            reason = "composer_unavailable"
+            return .wait
+        }
+        guard value.utf8.elementsEqual(expected.utf8) else {
+            let catchingUp = !exactSeen && expected.utf8.starts(with: value.utf8)
+            reason = catchingUp ? "draft_incomplete" : "draft_changed"
+            return catchingUp ? .wait : .stop
+        }
+        exactSeen = true
+        guard focused else {
+            reason = "composer_not_focused"
+            return .wait
+        }
+        previousReady = true
+        reason = "composer_unstable"
+        return stable ? .ready : .wait
+    }
+}
+
+#if !SKYDIVE_TESTS
+extension MCPRequest {
+    func sendOnce(_ text: String, ticket: Ticket, owner: pid_t, field: () -> E?,
+                  state: () -> String, submit: () -> Void) {
+        func decline(_ reason: String) -> Never {
+            finish(["id": ticket.id, "state": "draft_unsubmitted", "reason": reason], 2)
+        }
+        func storeReady() -> Bool {
+            guard let db = try? TaskDB(), let high = try? db.highWater() else { return false }
+            guard db.profile == ticket.profile, high == ticket.before else { decline("store_changed") }
+            return true
+        }
+        func checkWindow() {
+            checkCancellation()
+            let obs = target.inspect()
+            guard obs.target_state == "matched", !obs.observed else { decline("target_changed") }
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        var gate = ComposerGate(expected: text)
+        var refocused = false
+        var storeUnavailable = false
+        while ProcessInfo.processInfo.systemUptime - start < 2.5 {
+            usleep(65000)
+            checkCancellation()
+            storeUnavailable = false
+            let phase = state()
+            let input = field()
+            var pid: pid_t = 0
+            if let input {
+                guard AXUIElementGetPid(input, &pid) == .success, pid == owner else { decline("composer_changed") }
+            }
+            let value = input.flatMap { get($0, "Value") as? String }
+            let focused = input.flatMap { get($0, "Focused") as? Bool }
+            switch gate.observe(value: value, focused: focused == true, phase: phase) {
+            case .stop:
+                decline(gate.reason)
+            case .wait:
+                // Refocus only our exact tagged draft in the original, otherwise idle session.
+                if !refocused, let input, focused == false, gate.reason == "composer_not_focused",
+                   ProcessInfo.processInfo.systemUptime - start >= 0.5, WindowQuery.idle {
+                    checkWindow()
+                    guard storeReady() else { storeUnavailable = true; continue }
+                    guard state() == "idle", let live = field(), CFEqual(input, live),
+                          let actual = get(live, "Value") as? String, actual.utf8.elementsEqual(text.utf8)
+                    else { decline("composer_changed") }
+                    refocused = true
+                    AXUIElementSetAttributeValue(live, "AXFocused" as CFString, kCFBooleanTrue)
+                }
+            case .ready:
+                checkWindow()
+                guard storeReady() else { storeUnavailable = true; continue }
+                guard state() == "idle" else { decline("session_changed") }
+                guard let input, let current = field(), CFEqual(input, current),
+                      let actual = get(current, "Value") as? String,
+                      get(current, "Focused") as? Bool == true else { continue }
+                guard actual.utf8.elementsEqual(text.utf8) else { decline("draft_changed") }
+                checkCancellation()
+                submit()
+                return
+            }
+        }
+        decline(storeUnavailable ? "store_unavailable" : gate.reason)
+    }
+}
+#endif

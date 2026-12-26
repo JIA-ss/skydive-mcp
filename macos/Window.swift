@@ -52,8 +52,11 @@ struct WindowQuery: Codable {
     let progress_markers: [String]?
 
     static var idle: Bool {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) > 0.45 &&
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) > 0.45
+        let input: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged,
+                                    .rightMouseDragged, .mouseMoved, .scrollWheel]
+        return input.allSatisfy {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > 0.45
+        }
     }
 
     // Keep values of editable controls out of observations. Reject ambiguous control names.

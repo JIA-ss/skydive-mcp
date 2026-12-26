@@ -160,8 +160,27 @@ struct SessionControl: Decodable {
         }
         try editorReady("")
         typeText(text)
-        usleep(200000)
-        try editorReady(text)
+        var gate = ComposerGate(expected: text)
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+        while true {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Problem(gate.reason) }
+            usleep(65000)
+            let input = field()
+            let value = input.flatMap { get($0, "Value") as? String }
+            let focused = input.flatMap { get($0, "Focused") as? Bool } == true
+            switch gate.observe(value: value, focused: focused, phase: state(), steering: true) {
+            case .stop: throw Problem(gate.reason)
+            case .wait: continue
+            case .ready:
+                _ = try current()
+                var pid: pid_t = 0
+                guard target.inspect().target_state == "matched", let input, let live = field(),
+                      CFEqual(input, live), AXUIElementGetPid(live, &pid) == .success, pid == writer,
+                      get(live, "Focused") as? Bool == true, let actual = get(live, "Value") as? String,
+                      actual.utf8.elementsEqual(text.utf8) else { throw Problem("composer_changed") }
+            }
+            break
+        }
         submit()
         let addition = Ticket(id: original.id, profile: original.profile, before: high,
                               requestHash: hashText(text), tag: original.tag, url: false)

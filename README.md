@@ -17,6 +17,12 @@ make doctor
 
 自检只反映当前宿主的就绪状态。加载后在实际 MCP 客户端中用 `skydive_status(window_title=完整标题)` 核对目标。若显示 `accessibility_required`，由用户在系统设置中核对宿主的辅助功能权限。`closed` 表示需要先打开 Skydive，`draft_present` 表示已有草稿，`result_store_unavailable` 表示原生任务库暂不可读或版本不兼容。遇到后两者先保留现场，不要覆盖草稿或重复派发。
 
+### 前台使用与回车确认
+
+Mac 版的 `skydive_status` 报告 `execution_surface=shared_desktop`、`foreground_required=true`、`independent_input=false`。异步等待仅释放调用方。[Skydive](https://learn.chatgpt.com/docs/features/skydive) 仍使用当前桌面，用户输入可能暂停操作。[macOS 屏幕镜像](https://support.apple.com/guide/mac-help/mchlb5f905a1/mac) 复制同一桌面，不能隔离键鼠。需要保留前台时可用只读查询和核验，勿派发操作。
+
+桥接在输入前保存票据关联，输入后重新定位编辑框并连续检查完整文字与焦点。只有原窗口、任务库和输入内容仍一致时才发送一次回车。遇到 `draft_unsubmitted`，检查 `submit_blocker` 和原任务，保留草稿。`return_posted=true` 仅表示已投递按键，任务是否被原生客户端接收须看 `request_matched`。若草稿后来被提交，使用原编号查询，`late_submission=true` 表示后来才读到匹配记录。不要自动补按回车或重新派发。
+
 ### 主 AI 协调，Skydive 自主执行
 
 主 AI 明确目标、输入、权限边界和验收条件。Skydive 自己观察界面，规划并执行中间步骤。持续任务优先使用 `skydive_send(wait_ms=0)`，主 AI 保持原连接，通过 `skydive_result` 追踪进度，处理提问、异常和接管，最后核对接收端结果。Mac 同一用户的多个 MCP 进程共用桌面锁，覆盖派发、执行、验收和串联步骤。
@@ -93,10 +99,10 @@ Windows 在桥接期间检查窗口，macOS 在派发前、按回车前和带预
 
 ## 数据和测试
 
-Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本机应用数据目录的 `SkydiveWindowsMCP/jobs-v1`。可按原编号回读 `async-v1` 中的旧任务，旧记录不会自动迁移。显式启用 `save_receipt` 时另存工作进程的 JSON 回执，不包含任务指令或原生回复正文。macOS 将窗口标题、PID、预期文字及 CLI 票据关联保存在当前用户 Application Support 下的 `SkydiveMCP/jobs`，仅所有者可读写。Mac 桥接通过标准输入向原生进程传递指令。原生端在按回车前保存关联，任务库中可能暂时没有对应记录。收件箱列出最近七天的编号、时间和可用状态摘要，默认 10 条，最多 50 条。它不自动删除旧文件，保留的原编号仍可查询。不要提交这些文件。程序不需要另行提供账号密钥。
+Windows 用当前用户 DPAPI 保护关联信息和界面回执，保存在本机应用数据目录的 `SkydiveWindowsMCP/jobs-v1`。可按原编号回读 `async-v1` 中的旧任务，旧记录不会自动迁移。显式启用 `save_receipt` 时另存工作进程的 JSON 回执，不包含任务指令或原生回复正文。macOS 将窗口标题、PID、预期文字及 CLI 票据关联保存在当前用户 Application Support 下的 `SkydiveMCP/jobs`，仅所有者可读写。Mac 桥接通过标准输入向原生进程传递指令。原生端在输入前保存关联，任务库中可能暂时没有对应记录。收件箱列出最近七天的编号、时间和可用状态摘要，默认 10 条，最多 50 条。它不自动删除旧文件，保留的原编号仍可查询。不要提交这些文件。程序不需要另行提供账号密钥。
 
 - Windows 离线测试运行 `./build.ps1 -Tests`、`./dist/Tests.exe` 和 `python -B -m unittest discover -s qa -p 'test_*.py'`。上游 CLI 测试另外需要 .NET Framework 4.8 SDK，执行 `./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"`。
-- macOS 离线测试运行 `make test`。`make test-window` 会打开本地 AppKit 测试窗口，切换前台、检查控件和标注，并在专用窗口内输入随机码、点击一次。需要辅助功能权限。两者都不提交 Skydive 任务。CI 只做构建和离线检查。明确允许真实屏幕共享和用量消耗时，可运行 `python3 -B qa/mac_live.py --live`。它仅提交一次随机题，核对原生回执、输入内容、点击次数和窗口结果。用 `make package` 生成当前架构的本地包和 SHA-256 校验文件。
+- macOS 离线测试运行 `make test`。`make test-composer` 对无窗口测试子进程投递合成文字和回车，核验实际接收次数，不会向 Skydive 提交任务。`make test-window` 会打开本地 AppKit 测试窗口，切换前台、检查控件和标注，并在专用窗口内输入随机码、点击一次。需要辅助功能权限。两者都不提交 Skydive 任务。CI 只做构建和离线检查。明确允许真实屏幕共享和用量消耗时，可运行 `python3 -B qa/mac_live.py --live`。它仅提交一次随机题，核对原生回执、输入内容、点击次数和窗口结果。用 `make package` 生成当前架构的本地包和 SHA-256 校验文件。
 - Windows 可选的真实验证要求已安装 Codex CLI 和通用技能。执行 `python qa/codex_host.py --verify-local` 检查发现和状态。仅在允许真实操作桌面及消耗用量时追加 `--live`。测试窗口生成随机数字和隐藏的验收标签，核对一次点击、输入内容及独立回传。
 - 移除时先结束任务，注销 MCP，移除所建的技能链接及本地构建产物。无需变更官方客户端。
 

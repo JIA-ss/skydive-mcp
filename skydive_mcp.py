@@ -179,6 +179,15 @@ def result(job_id, record, reply, session=None):
     matched = reply.get("request_matched") is True
     if reply.get("id") != record["ticket"] or (state in ("result", "failed") and not matched):
         raise BridgeError("reply_mismatch")
+    if state == "draft_unsubmitted":
+        reason = reply.get("reason")
+        if reason not in ("composer_unavailable", "composer_unstable", "composer_state_unknown",
+                          "composer_not_focused", "composer_changed", "draft_incomplete", "draft_changed",
+                          "session_changed", "target_changed", "store_changed", "store_unavailable"):
+            reason = "draft_not_confirmed"
+        return dict(ok=False, state=state, job_id=job_id, finished=True, operation_ok=False, verified=False,
+                    submitted=False, return_posted=False, submit_blocker=reason, reply_state="not_submitted",
+                    retry_safe=False, request_matched=False, next_action="inspect")
     if state not in ("takeover", "question", "submitted", "pending", "timeout", "unconfirmed", "unverified", "failed", "result"):
         raise BridgeError("native_error")
     if session is not None:
@@ -253,12 +262,15 @@ def dispatch(name, args, pid, session=None):
     verb = "send" if name == "skydive_send" else "run"
     try:
         reply = native("skydive", verb, "--mcp", payload=payload, timeout=35 if verb == "send" else 115)
-        if reply.get("state") in ("target_changed", "instruction_too_long", "cancelled"):
+        if reply.get("state") in ("target_changed", "instruction_too_long", "cancelled",
+                                 "composer_changed", "receipt_unavailable"):
             raise BridgeError(reply["state"])
         record = load_job(JOBS / job_id)
         if target_fields(record) != fields:
             raise BridgeError("reply_mismatch")
         receipt = result(job_id, record, reply, session)
+        if reply.get("return_posted") is True:
+            receipt["return_posted"] = True
         if receipt["state"] in ("failed", "unconfirmed", "timeout"):
             receipt["ok"] = False
         return receipt
@@ -294,7 +306,8 @@ def call(name, args, session=None):
         ready = ready and status["target_state"] == "matched" and status["target_pid"] > 0
     if name == "skydive_status":
         return dict(status, ok=True, platform="macos", async_supported=True, goal_supported=True,
-                    can_request=ready, bridge_version=VERSION)
+                    can_request=ready, bridge_version=VERSION, execution_surface="shared_desktop",
+                    foreground_required=True, independent_input=False)
     if status.get("target_state") == "target_changed":
         raise BridgeError("target_changed")
     if not ready or status.get("observed"):
