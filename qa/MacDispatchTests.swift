@@ -51,7 +51,11 @@ private func testComposerGate() {
     for _ in 0..<3 {
         precondition(busy.observe(value: text, focused: true, phase: "active") == .wait)
     }
-    precondition(busy.busySamples == 3)
+    precondition(busy.busySamples == 3 && busy.nextDelayUS(checks: 3) == 95000)
+    precondition(busy.observe(value: text, focused: true, phase: "idle") == .wait)
+    precondition(busy.nextDelayUS(checks: 4) == 12000)
+    precondition(busy.observe(value: text, focused: true, phase: "active") == .wait)
+    precondition(busy.busySamples == 4 && busy.nextDelayUS(checks: 5) == 95000)
     precondition(busy.observe(value: text, focused: true, phase: "idle") == .wait)
     precondition(busy.observe(value: text, focused: true, phase: "idle") == .ready)
     precondition(busy.observe(value: "", focused: true, phase: "idle") == .stop)

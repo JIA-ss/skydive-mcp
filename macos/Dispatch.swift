@@ -57,6 +57,14 @@ struct ComposerGate {
 
     init(expected: String) { self.expected = expected }
 
+    // As soon as the complete, focused draft is idle, use the same second
+    // sampling interval as a warm composer. Preserve the entire busy history.
+    func nextDelayUS(checks: Int) -> useconds_t {
+        if previousReady { return 12000 }
+        if busySamples > 0 { return 95000 }
+        return checks < 3 ? 12000 : 65000
+    }
+
     mutating func observe(value: String?, focused: Bool, phase: String, steering: Bool = false) -> Decision {
         let stable = previousReady
         previousReady = false
@@ -132,7 +140,7 @@ extension MCPRequest {
         var checks = 0
         while ProcessInfo.processInfo.systemUptime - start < (gate.busySamples > 0 ? 8.0 : 2.5) {
             // Two quick reads for a responsive editor. Limit AX work during reconnect.
-            usleep(gate.busySamples > 0 ? 95000 : (checks < 3 ? 12000 : 65000))
+            usleep(gate.nextDelayUS(checks: checks))
             checks += 1
             checkCancellation()
             storeUnavailable = false

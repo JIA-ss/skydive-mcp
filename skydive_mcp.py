@@ -18,7 +18,7 @@ JOBS = Path.home() / "Library/Application Support/SkydiveMCP/jobs"
 sys.path.insert(0, str(DIST.parent))
 from macos.schema import TOOLS
 
-VERSION = "1.13.6"
+VERSION = "1.13.7"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TARGET = ("window_title", "target_pid", "expected_text", "expected_texts", "expected_control", "progress_markers")
 EXPECT = ("expected_text", "expected_texts", "expected_control")
@@ -125,8 +125,8 @@ def target(args, *options):
     return native("skydive-target", *options, payload=json.dumps(target_fields(args)))
 
 
-def verify(args):
-    obs = target(args, "--visible")
+def verify(args, observer=None):
+    obs = observer(args, visible=True) if observer else target(args, "--visible")
     if obs["target_state"] != "matched" or obs["target_pid"] != args["target_pid"]:
         raise BridgeError("target_not_ready")
     if "expected_control" in args:
@@ -304,7 +304,7 @@ def dispatch(name, args, pid, session=None):
         raise
 
 
-def call(name, args, session=None):
+def call(name, args, session=None, observer=None):
     if session is None:
         validate(name, args)
     if name == "skydive_result":
@@ -316,7 +316,7 @@ def call(name, args, session=None):
 
     status = native("skydive", "status")
     if "window_title" in args:
-        status.update(target(args, "--visible"))
+        status.update(observer(args, visible=True) if observer else target(args, "--visible"))
         if session is not None:
             session.focus(status)
         if session is not None and status.get("target_state") == "matched" and status.get("target_foreground") is False:
@@ -402,7 +402,9 @@ def doctor():
 
 def serve(options):
     from macos.resident import Connection
-    connection = Connection(sys.modules[__name__], notify="--notify" in options, warm="--warm-once" in options)
+    from macos.reader import WindowReader
+    connection = Connection(sys.modules[__name__], reader=WindowReader(DIST / "skydive-target"),
+                            notify="--notify" in options, warm="--warm-once" in options)
     output = threading.Lock()
 
     def emit(message):

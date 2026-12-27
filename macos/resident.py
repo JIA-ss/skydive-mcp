@@ -227,7 +227,7 @@ class Job:
         if self.args.get("progress_markers"):
             query["progress_markers"] = self.args["progress_markers"]
         try:
-            obs = self.m.target(query)
+            obs = self.owner.observe(query)
         except self.m.BridgeError:
             # An unavailable observation cannot authorize steering or fail the
             # original task. A later tick will read the original ticket again.
@@ -412,7 +412,8 @@ class Job:
 
 
 class Connection:
-    def __init__(self, m, notify=False, warm=False):
+    def __init__(self, m, notify=False, warm=False, reader=None):
+        self.reader = reader
         self.m = m
         self.notify = notify
         self.warm_state = "disabled"
@@ -426,6 +427,18 @@ class Connection:
         self.chain = self.closing = False
         self.interrupt = threading.Event()
         self.desktop = None
+
+    def observe(self, args, visible=False):
+        if self.reader is not None:
+            try:
+                result = self.reader.read(self.m.target_fields(args), visible=visible)
+            except (ValueError, OSError, RecursionError) as exc:
+                raise self.m.BridgeError("target_unavailable") from exc
+            if result is not None:
+                return result
+        if visible:
+            return self.m.target(args, "--visible")
+        return self.m.target(args)
 
     def claim(self):
         # Separate T3 providers can run separate stdio servers. Keep the lock
@@ -696,7 +709,7 @@ class Connection:
         m = self.m
         m.validate(name, args)
         if name == "skydive_status":
-            result = m.call(name, args)
+            result = m.call(name, args, observer=self.observe)
             if "input_idle" not in result:
                 result["input_idle"] = m.native("skydive-target", payload="{}")["input_idle"]
             sessions = result.get("session_schema", False)
@@ -732,7 +745,7 @@ class Connection:
                 row.update({k:status[k] for k in ("state","reply_state","verified","finished") if k in status})
             return result
         if name == "skydive_verify":
-            return m.verify(args)
+            return m.verify(args, observer=self.observe)
         if name in ("skydive_preferences", "skydive_annotate", "skydive_notes"):
             return self.extras(name, args)
         if name == "skydive_steer":
@@ -754,3 +767,5 @@ class Connection:
             self.clear()
         if job:
             job.thread.join(timeout=4)
+        if self.reader is not None:
+            self.reader.close()

@@ -96,7 +96,7 @@
       <text x="84" y="64" fill="#CBD5E1" font-size="10.5" font-weight="600" letter-spacing="0.85">INDEPENDENT COMMUNITY BRIDGE</text>
 
       <rect x="334" y="46" width="76" height="28" rx="14" fill="#0C2A42" stroke="#1E4E74" stroke-width="1"/>
-      <text x="372" y="64" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle">v1.13.6</text>
+      <text x="372" y="64" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle">v1.13.7</text>
 
       <!-- Display Title -->
       <text x="56" y="146" fill="#F8FAFC" font-size="56" font-weight="800" letter-spacing="-1.4">Skydive <tspan fill="#38BDF8" font-weight="700">MCP</tspan></text>

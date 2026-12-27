@@ -7,16 +7,16 @@
 </picture>
 
 <p>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.6/skydive-mcp-1.13.6-macos-arm64.zip"><img src="docs/readme/badge-macos.svg" alt="macOS 26+ Apple Silicon" height="26" /></a>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.6/skydive-mcp-1.13.6-windows-x64.zip"><img src="docs/readme/badge-windows.svg" alt="Windows x64 .NET 4.8" height="26" /></a>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.6"><img src="docs/readme/badge-release.svg" alt="Release v1.13.6" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.7/skydive-mcp-1.13.7-macos-arm64.zip"><img src="docs/readme/badge-macos.svg" alt="macOS 26+ Apple Silicon" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.7/skydive-mcp-1.13.7-windows-x64.zip"><img src="docs/readme/badge-windows.svg" alt="Windows x64 .NET 4.8" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.7"><img src="docs/readme/badge-release.svg" alt="Release v1.13.7" height="26" /></a>
   <a href="LICENSE"><img src="docs/readme/badge-community.svg" alt="独立社区项目 MIT" height="26" /></a>
 </p>
 
 <p>在 Codex、Gemini 或其他 MCP 客户端里，把桌面任务交给本机的 <a href="https://learn.chatgpt.com/docs/features/skydive">Skydive</a>。<br/>
 macOS 与 Windows 共用 14 个工具，可查看进度、补充指令、核对结果。</p>
 
-**[Mac 下载](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.6/skydive-mcp-1.13.6-macos-arm64.zip)** · **[Windows 下载](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.6/skydive-mcp-1.13.6-windows-x64.zip)** · [校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.6)
+**[Mac 下载](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.7/skydive-mcp-1.13.7-macos-arm64.zip)** · **[Windows 下载](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.7/skydive-mcp-1.13.7-windows-x64.zip)** · [校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.7)
 
 </div>
 
@@ -37,7 +37,9 @@ macOS 与 Windows 共用 14 个工具，可查看进度、补充指令、核对�
 
 ## 快速开始
 
-**1.13.6 更新** · 在 macOS 27 上，受支持的指令改用一次定向键盘事件写入，减少分段等待。桥接仍会核对完整草稿、窗口、焦点及任务库，确认空闲后只按一次回车。macOS 26 保留分段输入。
+**1.13.7 更新** · Mac 同一 MCP 连接可复用只读窗口检查进程。每次查询都会重新定位并读取控件，不缓存核验结果。空闲 30 秒后进程自动退出。激活窗口、发送回车及完成核验仍会独立检查。
+
+在 macOS 27 上，受支持的指令改用一次定向键盘事件写入，减少分段等待。桥接仍会核对完整草稿、窗口、焦点及任务库，确认空闲后只按一次回车。macOS 26 保留分段输入。
 
 开始前先在 [ChatGPT 桌面版](https://learn.chatgpt.com/docs/features/skydive) 完成 Skydive 设置，开启文字模式并保留空白输入框。同一时间只执行一个桌面任务。两端也可直接用 Python 3.10+ 运行仓库根目录的 `skydive_mcp.py`。
 
@@ -77,7 +79,7 @@ printf '%s\n' "$PWD/dist/skydive-mcp"
 | macOS 26+，Xcode 命令行工具 | `make` | `/path/to/skydive-mcp/dist/skydive-mcp` |
 | Windows x64，.NET Framework 4.8 | PowerShell 执行 `./build.ps1` | `dist/SkydiveMCP.exe --stdio --allow-panel-uac` 或 `python -I -B skydive_mcp.py` |
 
-可将 [通用技能目录](skills/skydive) 链接到客户端对应的技能目录，重载工具后先执行 `skydive_status` 检查。仓库保留的 [Windows 上游文档](README.windows-upstream.md) 与安装器仅作历史参考，其预编译包不含本仓库的异步接口，请使用上述构建或 v1.13.6 发布包。
+可将 [通用技能目录](skills/skydive) 链接到客户端对应的技能目录，重载工具后先执行 `skydive_status` 检查。仓库保留的 [Windows 上游文档](README.windows-upstream.md) 与安装器仅作历史参考，其预编译包不含本仓库的异步接口，请使用上述构建或 v1.13.7 发布包。
 
 ---
 
@@ -215,6 +217,7 @@ python -B -m unittest discover -s qa -p 'test_*.py'
 
 - **macOS 进阶与打包** `make test-composer` 向无窗口测试子进程投递合成文字与回车并核对接收次数，不向 Skydive 提交任务。`make test-window` 会打开本地 AppKit 测试窗口检查前台切换、控件与标注并在专用窗口内输入随机码与点击一次，需要辅助功能权限，同样不提交 Skydive 任务。CI 仅执行构建与离线检查。使用 `make package` 可生成当前架构的本地压缩包与 SHA-256 校验文件。
 - **Windows 上游 CLI 测试** 另需安装 .NET Framework 4.8 SDK，执行 `./vendor/skydive-cli/windows/build.ps1 -Tests -OutputDir "$PWD/dist/cli-tests"`。
+- **Mac 连续窗口核验** 使用 `python3 -B qa/mac_read_bench.py --samples 10 --check-markers --output dist/reads.json` 在专用测试窗口上验证内容更新和窗口关闭。可指定 `--baseline` 并传入旧启动器路径，交替测量两版的首次和重复查询。需要辅助功能权限，不会执行真实 Skydive 任务。
 - **只读启动与状态计时** 两端均可运行 `python3 -B qa/bench_stdio.py --launcher dist/skydive-mcp --samples 7 --output dist/timing.json`（Windows 将启动器路径改为 `dist/SkydiveMCP.exe`），只测新进程初始化、工具发现及首次与同连接状态查询并记录各次耗时与就绪状态。
 - **可选真实桌面验证（会共享屏幕并消耗额度）** 仅在明确允许真实操作桌面及消耗账号额度时运行。macOS 单次随机题验证执行 `python3 -B qa/mac_live.py --live`。分场景真实验收执行 `python3 -B qa/mac_flows.py --live --case self`（每次只跑一个场景，可选 `send`、`draft`、`cancel`、`warmup`、`live`、`chain`，失败须先查明原任务结果，严禁批量重试）。Windows 可先执行 `python qa/codex_host.py --verify-local` 检查发现与状态，确认允许真实执行后再追加 `--live`（需已安装 Codex CLI 与通用技能）。
 - **Mac 耗时字段** 从 Mac 版 1.13.5 起，`dispatch_ms` 表示完成回车调用，`matched_ms` 表示首次查到匹配的原生任务（旧版发送耗时含等待回执时间）。自测另报来自练习窗口真实事件的 `first_input_ms` 与 `first_click_ms`。上述字段均自桥接任务创建起计时，未观测到则省略。首条命令耗时从原生记录创建起算，可能仅代表观察步骤。1.13.6 另提供 `text_post_ms`（投递文本）、`composer_wait_ms`（等待输入确认与回车）、`composer_busy_samples`（期间观察到的忙碌次数）。

@@ -7,6 +7,17 @@ private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return value
 }
 
+// Batch AX IPC within a single node. Keep value and child access behind
+// the secure/hidden checks. An unsupported batch falls back to scalar reads.
+private func attributes(_ element: AXUIElement, _ names: [String]) -> [Any?] {
+    var values: CFArray?
+    if AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &values) == .success,
+       let fields = values as? [Any], fields.count == names.count {
+        return fields
+    }
+    return names.map { attribute(element, $0) }
+}
+
 struct Observation: Encodable {
     let target_state: String
     var target_pid: pid_t = 0
@@ -69,11 +80,14 @@ struct WindowQuery: Codable {
         while cursor < queue.count {
             let node = queue[cursor]
             cursor += 1
-            if attribute(node, "AXSubrole") as? String == "AXSecureTextField" { continue }
-            if attribute(node, "AXHidden") as? Bool == true { continue }
-            let role = attribute(node, "AXRole") as? String ?? ""
-            var labels = ["AXTitle", "AXDescription"].compactMap { attribute(node, $0) as? String }
-            if role == "AXStaticText", let label = attribute(node, "AXValue") as? String { labels.append(label) }
+            let identity = attributes(node, ["AXRole", "AXSubrole", "AXHidden"])
+            let role = identity[0] as? String ?? ""
+            if role == "AXSecureTextField" || identity[1] as? String == "AXSecureTextField" ||
+                identity[2] as? Bool == true { continue }
+            let fields = attributes(node, role == "AXStaticText"
+                ? ["AXChildren", "AXTitle", "AXDescription", "AXValue"]
+                : ["AXChildren", "AXTitle", "AXDescription"])
+            let labels = fields.dropFirst().compactMap { $0 as? String }
             if role != "AXWindow" {
                 for label in labels {
                     if let i = expected.firstIndex(of: label) { found.insert(i + 1) }
@@ -85,7 +99,7 @@ struct WindowQuery: Codable {
                 }
             }
             if expected_control == nil && found.count == expected.count && seen.count == markers.count { break }
-            if let children = attribute(node, "AXChildren") as? [AXUIElement] {
+            if let children = fields[0] as? [AXUIElement] {
                 let room = 1200 - queue.count
                 if children.count > room { truncated = true }
                 queue.append(contentsOf: children.prefix(room))
