@@ -1,12 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 26" width="132" height="26" role="img" aria-label="Release v1.13.7">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 136 26" width="136" height="26" role="img" aria-label="Release v1.13.8">
   <defs>
-    <clipPath id="br-clip"><rect width="132" height="26" rx="6"/></clipPath>
+    <clipPath id="br-clip"><rect width="136" height="26" rx="7"/></clipPath>
+    <linearGradient id="br-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="br-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#C2410C"/>
+    </linearGradient>
   </defs>
   <g clip-path="url(#br-clip)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600">
-    <rect width="66" height="26" fill="#1E293B"/>
-    <rect x="66" width="66" height="26" fill="#334155"/>
+    <rect width="66" height="26" fill="url(#br-left)"/>
+    <rect x="66" width="70" height="26" fill="url(#br-right)"/>
     <text x="33" y="17" fill="#E2E8F0" text-anchor="middle">Release</text>
-    <text x="99" y="17" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="middle">v1.13.7</text>
+    <text x="101" y="17" fill="#FFFFFF" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-weight="700" text-anchor="middle">v1.13.8</text>
   </g>
-  <rect x="0.5" y="0.5" width="131" height="25" rx="5.5" fill="none" stroke="#475569" stroke-opacity="0.55"/>
+  <rect x="0.5" y="0.5" width="135" height="25" rx="6.5" fill="none" stroke="#FB923C" stroke-opacity="0.35"/>
 </svg>

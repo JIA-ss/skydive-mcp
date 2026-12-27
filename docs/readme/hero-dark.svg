@@ -1,271 +1,301 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="hero-dark-title hero-dark-desc">
-  <title id="hero-dark-title">Skydive MCP</title>
-  <desc id="hero-dark-desc">Independent community MCP bridge that hands bounded single-window desktop tasks to Skydive with independent control-tree and task-store verification.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="hd-title hd-desc">
+  <title id="hd-title">Skydive MCP</title>
+  <desc id="hd-desc">Skydive MCP — independent community MCP bridge for bounded desktop automation with a soaring ram-air parachute gliding through luminous clouds to a verified target control.</desc>
   <style>.compact{display:none}@media(max-width:560px){.compact{display:inline}.wide{display:none}}</style>
   <defs>
-    <clipPath id="hd-card-clip">
-      <rect x="1" y="1" width="1198" height="398" rx="20"/>
+    <clipPath id="hd-frame">
+      <rect x="1" y="1" width="1198" height="398" rx="22"/>
     </clipPath>
-    <linearGradient id="hd-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0D1117"/>
-      <stop offset="52%" stop-color="#0F1724"/>
-      <stop offset="100%" stop-color="#111C2D"/>
+    <clipPath id="hd-canopy-clip">
+      <path d="M -140 16 C -112 -32, -56 -54, 0 -54 C 56 -54, 112 -32, 140 16 C 106 4, 52 -12, 0 -14 C -52 -12, -106 4, -140 16 Z"/>
+    </clipPath>
+
+    <!-- Stratospheric Night Sky -->
+    <linearGradient id="hd-sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060B16"/>
+      <stop offset="48%" stop-color="#0B162B"/>
+      <stop offset="100%" stop-color="#11284B"/>
     </linearGradient>
-    <radialGradient id="hd-sky-glow" cx="0.78" cy="0.22" r="0.52">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
-      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.08"/>
+    <radialGradient id="hd-sky-bloom" cx="0.79" cy="0.26" r="0.46">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="52%" stop-color="#0284C7" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="hd-verify-glow" cx="0.76" cy="0.82" r="0.36">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    <radialGradient id="hd-warm-bloom" cx="0.82" cy="0.20" r="0.22">
+      <stop offset="0%" stop-color="#FB923C" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FB923C" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="hd-canopy-top" x1="0" y1="0" x2="1" y2="0.4">
-      <stop offset="0%" stop-color="#0284C7"/>
-      <stop offset="32%" stop-color="#0EA5E9"/>
-      <stop offset="68%" stop-color="#38BDF8"/>
+    <radialGradient id="hd-land-bloom" cx="0.64" cy="0.78" r="0.26">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.24"/>
+      <stop offset="60%" stop-color="#059669" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#059669" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Luminous Cloud Layer Gradients -->
+    <linearGradient id="hd-cloud-back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0B162B" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hd-cloud-mid" x1="0.2" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.24"/>
+      <stop offset="45%" stop-color="#7DD3FC" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#0F1F3A" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hd-cloud-fore" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#38BDF8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0B162B" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- 7-Cell Dimensional Ram-Air Canopy Fabrics -->
+    <linearGradient id="hd-under" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#07223B"/>
+      <stop offset="100%" stop-color="#0D3B63"/>
+    </linearGradient>
+    <linearGradient id="hd-panel-cobalt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </linearGradient>
+    <linearGradient id="hd-panel-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7DD3FC"/>
       <stop offset="100%" stop-color="#0284C7"/>
     </linearGradient>
-    <linearGradient id="hd-canopy-mid" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#7DD3FC"/>
-      <stop offset="100%" stop-color="#0EA5E9"/>
+    <linearGradient id="hd-panel-ice" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
     </linearGradient>
-    <linearGradient id="hd-canopy-cell" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#082F49"/>
-      <stop offset="100%" stop-color="#0C4A6E"/>
+    <linearGradient id="hd-panel-coral" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="42%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#EA580C"/>
     </linearGradient>
-    <linearGradient id="hd-path-grad" x1="0.8" y1="0" x2="0.2" y2="1">
-      <stop offset="0%" stop-color="#38BDF8"/>
+    <linearGradient id="hd-canopy-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <!-- Flight Arc & Glass Card -->
+    <linearGradient id="hd-arc" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="32%" stop-color="#38BDF8"/>
       <stop offset="100%" stop-color="#34D399"/>
     </linearGradient>
-    <linearGradient id="hd-window-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#162032"/>
-      <stop offset="100%" stop-color="#111927"/>
+    <linearGradient id="hd-wake" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.45"/>
     </linearGradient>
-    <linearGradient id="hd-target-card" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0A2E2A"/>
-      <stop offset="100%" stop-color="#0C2A42"/>
+    <linearGradient id="hd-card-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#15243C" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#0D1729" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="hd-target-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B3B31"/>
+      <stop offset="100%" stop-color="#0D2F3D"/>
+    </linearGradient>
+    <linearGradient id="hd-mcp-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="hd-border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#334155" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.35"/>
     </linearGradient>
   </defs>
 
-  <g clip-path="url(#hd-card-clip)">
-    <rect x="0" y="0" width="1200" height="400" fill="url(#hd-bg)"/>
-    <rect x="0" y="0" width="1200" height="400" fill="url(#hd-sky-glow)"/>
-    <rect x="0" y="0" width="1200" height="400" fill="url(#hd-verify-glow)"/>
+  <g clip-path="url(#hd-frame)">
+    <!-- Sky Backdrop & Atmospheric Glows -->
+    <rect width="1200" height="400" fill="url(#hd-sky)"/>
+    <rect width="1200" height="400" fill="url(#hd-sky-bloom)"/>
+    <rect width="1200" height="400" fill="url(#hd-warm-bloom)"/>
+    <rect width="1200" height="400" fill="url(#hd-land-bloom)"/>
 
-    <!-- Subtle atmospheric altitude arcs & horizon curves -->
-    <g fill="none" stroke="#64748B" stroke-linecap="round">
-      <circle cx="918" cy="240" r="148" stroke-opacity="0.22" stroke-width="1"/>
-      <circle cx="918" cy="240" r="228" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="4 7"/>
-      <circle cx="918" cy="240" r="312" stroke-opacity="0.14" stroke-width="1"/>
-      <path d="M 600 92 Q 860 36 1200 108" stroke-opacity="0.18" stroke-width="1"/>
-      <path d="M 590 156 Q 875 112 1200 168" stroke-opacity="0.14" stroke-width="1"/>
-    </g>
-
-    <!-- Quiet right-margin altitude ruler -->
-    <g stroke="#64748B" stroke-opacity="0.45" stroke-width="1">
-      <line x1="1166" y1="62" x2="1166" y2="338"/>
-      <line x1="1158" y1="62" x2="1166" y2="62"/>
-      <line x1="1161" y1="90" x2="1166" y2="90"/>
-      <line x1="1161" y1="118" x2="1166" y2="118"/>
-      <line x1="1161" y1="146" x2="1166" y2="146"/>
-      <line x1="1158" y1="174" x2="1166" y2="174"/>
-      <line x1="1161" y1="202" x2="1166" y2="202"/>
-      <line x1="1161" y1="230" x2="1166" y2="230"/>
-      <line x1="1161" y1="258" x2="1166" y2="258"/>
-      <line x1="1161" y1="286" x2="1166" y2="286"/>
-      <line x1="1158" y1="314" x2="1166" y2="314"/>
-      <line x1="1161" y1="338" x2="1166" y2="338"/>
-    </g>
-    <g fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" text-anchor="end" opacity="0.65">
-      <text x="1152" y="65">ALT</text>
-      <text x="1152" y="177">TGT</text>
-      <text x="1152" y="317">AX</text>
+    <!-- Quiet High-Altitude Star Pinpoints -->
+    <g fill="#E0F2FE">
+      <circle cx="676" cy="54" r="1.4" opacity="0.48"/>
+      <circle cx="752" cy="38" r="1.1" opacity="0.35"/>
+      <circle cx="842" cy="44" r="1.6" opacity="0.52"/>
+      <circle cx="1118" cy="48" r="1.3" opacity="0.42"/>
+      <circle cx="1148" cy="126" r="1.5" opacity="0.38"/>
+      <circle cx="644" cy="120" r="1.1" opacity="0.32"/>
     </g>
 
-    <!-- LEFT: Editorial Type Lockup -->
-    <g class="compact" font-family="-apple-system, Segoe UI, sans-serif">
-      <text x="52" y="95" font-size="30" font-weight="600" fill="#CBD5E1">macOS  /  Windows</text>
-      <text x="48" y="202" font-size="82" font-weight="800" letter-spacing="-3" fill="#F1F5F9">Skydive <tspan fill="#38BDF8">MCP</tspan></text>
-      <text x="52" y="285" font-size="39" font-weight="600" fill="#F1F5F9">桌面执行与独立核验</text>
+    <!-- Back Luminous Cloud Deck -->
+    <path d="M 596 226 C 632 190, 694 186, 738 202 C 774 166, 848 160, 896 184 C 942 146, 1030 142, 1084 174 C 1126 154, 1176 164, 1204 190 L 1204 330 L 596 330 Z" fill="url(#hd-cloud-back)"/>
+    <path d="M 622 214 C 660 186, 712 188, 742 202 C 782 168, 850 162, 896 184 C 944 148, 1028 144, 1082 174" fill="none" stroke="#BAE6FD" stroke-opacity="0.22" stroke-width="1.3" stroke-linecap="round"/>
+
+    <!-- Subtle Slipstream Trails Behind Canopy -->
+    <path d="M 1188 46 C 1148 56, 1120 74, 1094 94" fill="none" stroke="url(#hd-wake)" stroke-width="2" stroke-linecap="round"/>
+    <path d="M 1172 22 C 1122 30, 1076 44, 1036 62" fill="none" stroke="url(#hd-wake)" stroke-width="1.3" stroke-linecap="round" opacity="0.65"/>
+
+    <!-- Mid Luminous Cloud Shelf (Behind Flight Arc) -->
+    <path d="M 556 322 C 594 276, 658 266, 708 282 C 756 232, 838 220, 898 250 C 944 216, 1028 214, 1086 248 C 1134 228, 1178 238, 1206 264 L 1206 402 L 556 402 Z" fill="url(#hd-cloud-mid)"/>
+    <path d="M 730 264 C 778 228, 846 224, 898 250 C 946 218, 1026 216, 1084 248" fill="none" stroke="#E0F2FE" stroke-opacity="0.30" stroke-width="1.5" stroke-linecap="round"/>
+
+    <!-- Sculpted 7-Cell Ram-Air Parachute Canopy + Abstract Glider -->
+    <g transform="translate(956, 110) rotate(-13)">
+      <!-- Taut Converging Suspension Lines -->
+      <g stroke="#94A3B8" stroke-linecap="round" stroke-width="1.15">
+        <line x1="-132" y1="17" x2="-15" y2="72" stroke-opacity="0.46"/>
+        <line x1="-100" y1="6" x2="-13" y2="72" stroke-opacity="0.52"/>
+        <line x1="-60" y1="-3" x2="-10" y2="72" stroke-opacity="0.56"/>
+        <line x1="-22" y1="-9" x2="-7" y2="72" stroke-opacity="0.48"/>
+        <line x1="22" y1="-9" x2="7" y2="72" stroke-opacity="0.48"/>
+        <line x1="60" y1="-3" x2="10" y2="72" stroke-opacity="0.56"/>
+        <line x1="100" y1="6" x2="13" y2="72" stroke-opacity="0.52"/>
+        <line x1="132" y1="17" x2="15" y2="72" stroke-opacity="0.46"/>
+      </g>
+      <!-- Sleek V-Risers -->
+      <g stroke="#38BDF8" stroke-width="1.9" stroke-linecap="round">
+        <line x1="-13" y1="72" x2="-6" y2="87"/>
+        <line x1="13" y1="72" x2="6" y2="87"/>
+      </g>
+
+      <!-- Canopy Under-Surface & Ram-Air Cell Intake Cavities -->
+      <path d="M -140 16 C -106 4, -52 -12, 0 -14 C 52 -12, 106 4, 140 16 L 132 23 C 96 12, 46 0, 0 -2 C -46 0, -96 12, -132 23 Z" fill="url(#hd-under)"/>
+      <g fill="#041526" opacity="0.72">
+        <path d="M -130 16 Q -114 8, -101 8 L -100 13 Q -114 14, -128 20 Z"/>
+        <path d="M -98 7 Q -80 -1, -61 -2 L -60 4 Q -79 5, -97 12 Z"/>
+        <path d="M -58 -3 Q -40 -9, -23 -9 L -22 -3 Q -40 -2, -57 3 Z"/>
+        <path d="M -20 -10 Q 0 -13, 20 -10 L 19 -4 Q 0 -6, -19 -4 Z"/>
+        <path d="M 23 -9 Q 40 -9, 58 -3 L 57 3 Q 40 -2, 22 -3 Z"/>
+        <path d="M 61 -2 Q 80 -1, 98 7 L 97 12 Q 79 5, 60 4 Z"/>
+        <path d="M 101 8 Q 114 8, 130 16 L 128 20 Q 114 14, 100 13 Z"/>
+      </g>
+
+      <!-- 7 Interlocking Dimensional Fabric Panels -->
+      <g clip-path="url(#hd-canopy-clip)">
+        <!-- Cell 1 & 7: Deep Aerospace Cobalt Wingtips -->
+        <rect x="-144" y="-58" width="46" height="82" fill="url(#hd-panel-cobalt)"/>
+        <rect x="98" y="-58" width="46" height="82" fill="url(#hd-panel-cobalt)"/>
+        <!-- Cell 2 & 6: Radiant Cerulean -->
+        <rect x="-100" y="-58" width="42" height="82" fill="url(#hd-panel-sky)"/>
+        <rect x="58" y="-58" width="42" height="82" fill="url(#hd-panel-sky)"/>
+        <!-- Cell 3 & 5: High-Contrast Luminous Ice -->
+        <rect x="-60" y="-58" width="40" height="82" fill="url(#hd-panel-ice)"/>
+        <rect x="20" y="-58" width="40" height="82" fill="url(#hd-panel-ice)"/>
+        <!-- Cell 4: Signature Vivid Coral-Orange Crown Panel -->
+        <rect x="-22" y="-58" width="44" height="82" fill="url(#hd-panel-coral)"/>
+        <!-- Unified 3D Aerodynamic Top-Sheen & Trailing Shadow -->
+        <rect x="-144" y="-58" width="288" height="82" fill="url(#hd-canopy-sheen)"/>
+      </g>
+
+      <!-- Sculpted Pressurized Cell Ribs -->
+      <g fill="none" stroke="#082F49" stroke-opacity="0.34" stroke-width="1.3">
+        <path d="M -100 -18 C -97 -9, -96 -2, -95 4"/>
+        <path d="M -60 -41 C -58 -28, -57 -18, -56 -8"/>
+        <path d="M -22 -52 C -21 -38, -21 -24, -20 -13"/>
+        <path d="M 22 -52 C 21 -38, 21 -24, 20 -13"/>
+        <path d="M 60 -41 C 58 -28, 57 -18, 56 -8"/>
+        <path d="M 100 -18 C 97 -9, 96 -2, 95 4"/>
+      </g>
+      <g fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1">
+        <path d="M -98.5 -17.5 C -95.5 -8.5, -94.5 -1.5, -93.5 4.5"/>
+        <path d="M -58.5 -40.5 C -56.5 -27.5, -55.5 -17.5, -54.5 -7.5"/>
+        <path d="M -20.5 -51.5 C -19.5 -37.5, -19.5 -23.5, -18.5 -12.5"/>
+        <path d="M 23.5 -51.5 C 22.5 -37.5, 22.5 -23.5, 21.5 -12.5"/>
+        <path d="M 61.5 -40.5 C 59.5 -27.5, 58.5 -17.5, 57.5 -7.5"/>
+        <path d="M 101.5 -17.5 C 98.5 -8.5, 97.5 -1.5, 96.5 4.5"/>
+      </g>
+
+      <!-- Sunlit Top Crest Rim Highlight -->
+      <path d="M -134 11 C -106 -33, -53 -52, 0 -52 C 53 -52, 106 -33, 134 11" fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.6" stroke-linecap="round"/>
+
+      <!-- Minimalist Soaring Glider / Skydiver Harness Silhouette -->
+      <g transform="translate(0, 96)">
+        <circle cx="0" cy="0" r="18" fill="#38BDF8" fill-opacity="0.16"/>
+        <path d="M 0 -13 L 12 0 L 0 16 L -12 0 Z" fill="#0B162B" stroke="#7DD3FC" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M 0 -13 L 12 0 L 0 3 Z" fill="#38BDF8" fill-opacity="0.35"/>
+        <circle cx="0" cy="-1" r="3.6" fill="#FDBA74"/>
+      </g>
     </g>
+
+    <!-- Graceful Flight Trajectory Arc Weaving Into Destination -->
+    <path d="M 968 214 C 932 256, 876 266, 822 281" fill="none" stroke="#38BDF8" stroke-width="10" stroke-opacity="0.14" stroke-linecap="round"/>
+    <path d="M 968 214 C 932 256, 876 266, 822 281" fill="none" stroke="url(#hd-arc)" stroke-width="2.6" stroke-dasharray="6 5" stroke-linecap="round"/>
+    <circle cx="916" cy="252" r="3" fill="#38BDF8" opacity="0.85"/>
+    <circle cx="868" cy="269" r="3" fill="#2DD4BF" opacity="0.90"/>
+
+    <!-- Foreground Cloud Wisp Veil (Lower-Right Parallax Layer) -->
+    <path d="M 852 396 C 896 346, 974 334, 1036 356 C 1084 322, 1152 320, 1206 348 L 1206 404 L 852 404 Z" fill="url(#hd-cloud-fore)"/>
+    <path d="M 886 368 C 934 338, 992 338, 1036 356 C 1084 324, 1148 322, 1196 346" fill="none" stroke="#E0F2FE" stroke-opacity="0.22" stroke-width="1.2" stroke-linecap="round"/>
+
+    <!-- Iconic Verified Destination Control Card (Zero Micro-Text) -->
+    <!-- Soft Touchdown Ripples -->
+    <ellipse cx="776" cy="348" rx="92" ry="18" fill="none" stroke="#34D399" stroke-opacity="0.18" stroke-width="1.2"/>
+    <ellipse cx="776" cy="348" rx="60" ry="11" fill="none" stroke="#34D399" stroke-opacity="0.28" stroke-width="1.2"/>
+
+    <!-- Elevated Glass Window Shadow -->
+    <rect x="646" y="256" width="194" height="106" rx="16" fill="#020617" fill-opacity="0.56"/>
+
+    <!-- Glassmorphic Bounded Window Card -->
+    <rect x="640" y="248" width="194" height="106" rx="16" fill="url(#hd-card-bg)" stroke="#2B4366" stroke-width="1.3"/>
+    <line x1="641" y1="274" x2="833" y2="274" stroke="#223552" stroke-width="1"/>
+
+    <!-- Minimal Neutral Window Dots -->
+    <circle cx="658" cy="261" r="3.2" fill="#475569"/>
+    <circle cx="670" cy="261" r="3.2" fill="#475569"/>
+    <circle cx="682" cy="261" r="3.2" fill="#475569"/>
+
+    <!-- Abstract Window UI Skeleton (Left Column) -->
+    <rect x="656" y="288" width="60" height="8" rx="4" fill="#334155"/>
+    <rect x="656" y="305" width="46" height="8" rx="4" fill="#1E3A5F"/>
+    <rect x="656" y="322" width="54" height="8" rx="4" fill="#1E293B"/>
+
+    <!-- Verified Target Control Tile + Corner Reticle -->
+    <rect x="734" y="284" width="84" height="56" rx="12" fill="url(#hd-target-tile)" stroke="#34D399" stroke-opacity="0.72" stroke-width="1.4"/>
+    <g fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 729 294 V 279 H 744"/>
+      <path d="M 808 279 H 823 V 294"/>
+      <path d="M 729 330 V 345 H 744"/>
+      <path d="M 808 345 H 823 V 330"/>
+    </g>
+
+    <!-- Crisp Verified Checkmark Seal -->
+    <circle cx="776" cy="312" r="18" fill="#10B981"/>
+    <path d="M 767.5 312.5 L 773.2 318.2 L 785 306.2" fill="none" stroke="#04241B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Touchdown Beacon Where Flight Path Meets Target -->
+    <circle cx="822" cy="281" r="4.5" fill="#34D399"/>
+    <circle cx="822" cy="281" r="9" fill="none" stroke="#34D399" stroke-opacity="0.42" stroke-width="1.4"/>
+
+    <!-- LEFT: Editorial Wordmark & Tagline (Mobile Compact View) -->
+    <g class="compact" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+      <text x="52" y="100" fill="#7DD3FC" font-size="26" font-weight="700">v1.13.8 · macOS / Windows</text>
+      <text x="48" y="202" fill="#F8FAFC" font-size="76" font-weight="800" letter-spacing="-2.4">Skydive <tspan fill="url(#hd-mcp-grad)">MCP</tspan></text>
+      <text x="52" y="274" fill="#E2E8F0" font-size="36" font-weight="600">桌面执行 · 独立核验</text>
+      <text x="52" y="324" fill="#94A3B8" font-size="24" font-weight="500">Bounded Desktop Bridge</text>
+    </g>
+
+    <!-- LEFT: Editorial Wordmark & Tagline (Desktop Wide View) -->
     <g class="wide" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
-      <!-- Kicker & version pill -->
-      <rect x="56" y="46" width="268" height="28" rx="14" fill="#161F2E" stroke="#29384D" stroke-width="1"/>
-      <circle cx="72" cy="60" r="3.5" fill="#38BDF8"/>
-      <text x="84" y="64" fill="#CBD5E1" font-size="10.5" font-weight="600" letter-spacing="0.85">INDEPENDENT COMMUNITY BRIDGE</text>
+      <!-- Quiet Version Pill + Platform Line -->
+      <rect x="56" y="54" width="76" height="28" rx="14" fill="#2A170D" stroke="#EA580C" stroke-opacity="0.72" stroke-width="1.1"/>
+      <text x="94" y="72.5" fill="#FDBA74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" text-anchor="middle">v1.13.8</text>
+      <text x="148" y="73" fill="#94A3B8" font-size="14" font-weight="600">macOS · Windows · 14 MCP Tools</text>
 
-      <rect x="334" y="46" width="76" height="28" rx="14" fill="#0C2A42" stroke="#1E4E74" stroke-width="1"/>
-      <text x="372" y="64" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" text-anchor="middle">v1.13.7</text>
+      <!-- Commanding Display Wordmark -->
+      <text x="54" y="168" fill="#F8FAFC" font-size="64" font-weight="800" letter-spacing="-2.2">Skydive <tspan fill="url(#hd-mcp-grad)">MCP</tspan></text>
 
-      <!-- Display Title -->
-      <text x="56" y="146" fill="#F8FAFC" font-size="56" font-weight="800" letter-spacing="-1.4">Skydive <tspan fill="#38BDF8" font-weight="700">MCP</tspan></text>
+      <!-- Chinese Headline & Short English Tagline -->
+      <text x="56" y="218" fill="#E2E8F0" font-size="25" font-weight="600">主 AI 定目标，Skydive 操作桌面</text>
+      <text x="56" y="254" fill="#94A3B8" font-size="16" font-weight="500">Bounded single-window automation with independent verification.</text>
 
-      <!-- Primary Chinese Headline -->
-      <text x="56" y="198" fill="#E2E8F0" font-size="26" font-weight="600">主 AI 定目标，Skydive 操作桌面</text>
+      <!-- Airy Capability Footer Strip (Zero Cluttered Boxes) -->
+      <line x1="56" y1="302" x2="532" y2="302" stroke="#1E314D" stroke-width="1"/>
+      <circle cx="64" cy="336" r="4" fill="#38BDF8"/>
+      <text x="78" y="341" fill="#CBD5E1" font-size="14.5" font-weight="600">单窗边界</text>
 
-      <!-- Supporting Sublines -->
-      <text x="56" y="236" fill="#94A3B8" font-size="17">一次交代任务，随时跟进进度或补充指令。</text>
-      <text x="56" y="261" fill="#94A3B8" font-size="17">核对原生记录与窗口变化，按 Stop 即可接管。</text>
+      <circle cx="176" cy="336" r="4" fill="#FB923C"/>
+      <text x="190" y="341" fill="#CBD5E1" font-size="14.5" font-weight="600">进度跟进与补充</text>
 
-      <!-- Bottom Architecture Chips -->
-      <!-- Chip 1 -->
-      <rect x="56" y="304" width="186" height="36" rx="10" fill="#151F2E" stroke="#263449" stroke-width="1"/>
-      <g transform="translate(72, 314)" fill="none" stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="1" y="2" width="14" height="10" rx="2"/>
-        <line x1="5" y1="15" x2="11" y2="15"/>
-        <line x1="8" y1="12" x2="8" y2="15"/>
-      </g>
-      <text x="97" y="327" fill="#E2E8F0" font-size="13" font-weight="600">macOS · Windows</text>
-
-      <!-- Chip 2 -->
-      <rect x="254" y="304" width="174" height="36" rx="10" fill="#151F2E" stroke="#263449" stroke-width="1"/>
-      <g transform="translate(270, 314)" fill="none" stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="4" cy="8" r="2.5"/>
-        <circle cx="12" cy="8" r="2.5"/>
-        <line x1="6.5" y1="8" x2="9.5" y2="8"/>
-        <path d="M 4 3.5 V 1.5 M 12 14.5 V 12.5"/>
-      </g>
-      <text x="295" y="327" fill="#E2E8F0" font-size="13" font-weight="600">14 个 stdio 工具</text>
-
-      <!-- Chip 3 -->
-      <rect x="440" y="304" width="144" height="36" rx="10" fill="#0B2924" stroke="#195244" stroke-width="1"/>
-      <g transform="translate(456, 314)" fill="none" stroke="#34D399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M 8 1.5 L 14 4 V 8.5 C 14 11.8 11.4 14.1 8 15 C 4.6 14.1 2 11.8 2 8.5 V 4 Z"/>
-        <path d="M 5.4 8.2 L 7.2 10 L 10.8 6.4"/>
-      </g>
-      <text x="481" y="327" fill="#A7F3D0" font-size="13" font-weight="600">本地独立核验</text>
+      <circle cx="332" cy="336" r="4" fill="#34D399"/>
+      <text x="346" y="341" fill="#A7F3D0" font-size="14.5" font-weight="600">原生记录 + 控件核验</text>
     </g>
-
-    <!-- RIGHT: Original Precision Skydiving + Bounded Window Illustration -->
-    <!-- Subtle sky wake ribbon behind canopy -->
-    <path d="M 1072 48 C 1034 52, 1002 64, 982 78" fill="none" stroke="#38BDF8" stroke-width="1.5" stroke-opacity="0.34" stroke-dasharray="3 5" stroke-linecap="round"/>
-
-    <!-- Sculpted 7-Cell Ram-Air Parafoil Canopy + Precision Agent Capsule -->
-    <g transform="translate(952, 84) rotate(-9)">
-      <!-- Suspension Lines -->
-      <g stroke="#94A3B8" stroke-opacity="0.52" stroke-width="1.15" stroke-linecap="round">
-        <line x1="-88" y1="6" x2="-13" y2="54"/>
-        <line x1="-58" y1="-5" x2="-11" y2="54"/>
-        <line x1="-28" y1="-11" x2="-8" y2="54"/>
-        <line x1="28" y1="-11" x2="8" y2="54"/>
-        <line x1="58" y1="-5" x2="11" y2="54"/>
-        <line x1="88" y1="6" x2="13" y2="54"/>
-        <line x1="0" y1="-13" x2="0" y2="54" stroke-opacity="0.36"/>
-      </g>
-      <!-- Risers to payload -->
-      <g stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round">
-        <line x1="-11" y1="54" x2="-6" y2="66"/>
-        <line x1="11" y1="54" x2="6" y2="66"/>
-      </g>
-
-      <!-- Canopy Under-surface / Air Intake Shadow -->
-      <path d="M -102 10 C -64 -16, 64 -16, 102 10 C 86 14, 72 8, 58 2 C 42 -4, 20 -8, 0 -8 C -20 -8, -42 -4, -58 2 C -72 8, -86 14, -102 10 Z" fill="url(#hd-canopy-cell)"/>
-
-      <!-- Canopy Main Wing Dome -->
-      <path d="M -106 8 C -86 -26, -42 -44, 0 -44 C 42 -44, 86 -26, 106 8 C 90 4, 74 -3, 58 -7 C 40 -12, 20 -14, 0 -14 C -20 -14, -40 -12, -58 -7 C -74 -3, -90 4, -106 8 Z" fill="url(#hd-canopy-top)"/>
-
-      <!-- Center Crown Highlight Panels -->
-      <path d="M -44 -34 C -18 -42, 18 -42, 44 -34 L 30 -12 C 10 -14, -10 -14, -30 -12 Z" fill="url(#hd-canopy-mid)" opacity="0.88"/>
-      <path d="M -15 -42 C -5 -44, 5 -44, 15 -42 L 10 -14 C 3 -14, -3 -14, -10 -14 Z" fill="#BAE6FD" opacity="0.58"/>
-
-      <!-- 7 Cell Ribs -->
-      <g fill="none" stroke="#E0F2FE" stroke-opacity="0.55" stroke-width="1.1">
-        <path d="M -78 -14 C -74 -5, -72 0, -70 4"/>
-        <path d="M -48 -31 C -45 -20, -43 -13, -41 -9"/>
-        <path d="M -16 -41 C -15 -28, -14 -19, -13 -14"/>
-        <path d="M 16 -41 C 15 -28, 14 -19, 13 -14"/>
-        <path d="M 48 -31 C 45 -20, 43 -13, 41 -9"/>
-        <path d="M 78 -14 C 74 -5, 72 0, 70 4"/>
-      </g>
-
-      <!-- Leading Edge Specular Crest -->
-      <path d="M -98 2 C -76 -26, -38 -41, 0 -41 C 38 -41, 76 -26, 98 2" fill="none" stroke="#E0F2FE" stroke-opacity="0.78" stroke-width="1.4" stroke-linecap="round"/>
-
-      <!-- Precision Agent Glider Capsule -->
-      <g transform="translate(0, 72)">
-        <circle cx="0" cy="0" r="15" fill="#38BDF8" fill-opacity="0.20"/>
-        <path d="M 0 -10 L 11 0 L 0 11 L -11 0 Z" fill="#0F172A" stroke="#38BDF8" stroke-width="1.8" stroke-linejoin="round"/>
-        <circle cx="0" cy="0.5" r="3.6" fill="#7DD3FC"/>
-      </g>
-    </g>
-
-    <!-- Single-Window Boundary Aura -->
-    <rect x="668" y="190" width="434" height="174" rx="18" fill="#38BDF8" fill-opacity="0.045" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1.25" stroke-dasharray="6 5"/>
-
-    <!-- Telemetry Boundary Tag -->
-    <rect x="686" y="179" width="174" height="22" rx="11" fill="#0F1C2E" stroke="#1E4E74" stroke-width="1"/>
-    <circle cx="700" cy="190" r="3.2" fill="#34D399"/>
-    <text x="710" y="193.5" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">target_state = matched</text>
-
-    <!-- Soft Layered Shadow for Window -->
-    <rect x="688" y="214" width="406" height="142" rx="12" fill="#020617" fill-opacity="0.50"/>
-
-    <!-- Bounded Desktop Target Window -->
-    <rect x="682" y="206" width="406" height="142" rx="12" fill="url(#hd-window-bg)" stroke="#2C3E57" stroke-width="1.2"/>
-    <!-- Title Bar Divider -->
-    <line x1="683" y1="238" x2="1087" y2="238" stroke="#243347" stroke-width="1"/>
-
-    <!-- Neutral Window Controls -->
-    <circle cx="700" cy="222" r="4" fill="#334155"/>
-    <circle cx="714" cy="222" r="4" fill="#334155"/>
-    <circle cx="728" cy="222" r="4" fill="#334155"/>
-
-    <!-- Window Title & Lock Indicator -->
-    <text x="744" y="226" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">Practice · PID locked</text>
-    <rect x="984" y="213" width="90" height="18" rx="9" fill="#1E293B" stroke="#334155" stroke-width="1"/>
-    <text x="1029" y="225" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" text-anchor="middle">SINGLE WINDOW</text>
-
-    <!-- Window Interior: Left Sidebar Skeleton -->
-    <rect x="696" y="250" width="80" height="86" rx="7" fill="#0E1522" stroke="#223044" stroke-width="1"/>
-    <rect x="706" y="262" width="52" height="7" rx="3.5" fill="#334155"/>
-    <rect x="706" y="278" width="60" height="7" rx="3.5" fill="#0369A1"/>
-    <rect x="706" y="294" width="44" height="7" rx="3.5" fill="#1E293B"/>
-    <rect x="706" y="310" width="56" height="7" rx="3.5" fill="#1E293B"/>
-
-    <!-- Window Interior: Target Control Card with Landing Reticle -->
-    <rect x="794" y="252" width="194" height="82" rx="9" fill="url(#hd-target-card)" stroke="#10B981" stroke-opacity="0.58" stroke-width="1.2"/>
-
-    <!-- Precision Corner Targeting Reticle Brackets -->
-    <g fill="none" stroke="#34D399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M 789 261 V 247 H 803"/>
-      <path d="M 979 247 H 993 V 261"/>
-      <path d="M 789 325 V 339 H 803"/>
-      <path d="M 979 339 H 993 V 325"/>
-    </g>
-
-    <!-- Glide Trajectory Arc landing directly onto the target reticle beacon -->
-    <path d="M 961 163 C 954 196, 912 204, 892 243" fill="none" stroke="#38BDF8" stroke-width="7" stroke-opacity="0.16" stroke-linecap="round"/>
-    <path d="M 961 163 C 954 196, 912 204, 892 243" fill="none" stroke="url(#hd-path-grad)" stroke-width="2" stroke-dasharray="5 4" stroke-linecap="round"/>
-
-    <!-- Landing Impact Beacon Dot -->
-    <circle cx="892" cy="247" r="4" fill="#34D399"/>
-    <circle cx="892" cy="247" r="7.5" fill="none" stroke="#34D399" stroke-opacity="0.40" stroke-width="1.2"/>
-
-    <!-- Target Card Content -->
-    <circle cx="820" cy="285" r="12" fill="#10B981"/>
-    <path d="M 815 285 L 818.5 288.5 L 825.5 281.5" fill="none" stroke="#06281E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="842" y="283" fill="#ECFDF5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700">Green selected</text>
-    <text x="842" y="301" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">AX / UIA text matched</text>
-    <rect x="810" y="315" width="162" height="6" rx="3" fill="#064E3B"/>
-    <rect x="810" y="315" width="112" height="6" rx="3" fill="#34D399"/>
-
-    <!-- Window Interior: Right Control Rail + Stop Pill -->
-    <rect x="1004" y="254" width="68" height="7" rx="3.5" fill="#243347"/>
-    <rect x="1004" y="269" width="52" height="7" rx="3.5" fill="#243347"/>
-    <rect x="1004" y="284" width="60" height="7" rx="3.5" fill="#1E293B"/>
-
-    <rect x="1002" y="304" width="72" height="28" rx="14" fill="#2B1F0E" stroke="#D97706" stroke-width="1.2"/>
-    <rect x="1014" y="313.5" width="9" height="9" rx="2" fill="#FBBF24"/>
-    <text x="1030" y="322" fill="#FDE68A" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">STOP</text>
-
-    <!-- Floating Independent Verification Badge -->
-    <rect x="926" y="344" width="166" height="32" rx="16" fill="#0B2924" stroke="#34D399" stroke-width="1.2"/>
-    <circle cx="945" cy="360" r="8" fill="#34D399"/>
-    <path d="M 941.5 360 L 944 362.5 L 948.8 357.5" fill="none" stroke="#06281E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="962" y="364" fill="#ECFDF5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700">verified = true</text>
   </g>
 
-  <!-- Crisp Outer Hairline Border -->
-  <rect x="1" y="1" width="1198" height="398" rx="20" fill="none" stroke="#243244" stroke-width="1.2"/>
+  <!-- Crisp Luminous Outer Border -->
+  <rect x="1" y="1" width="1198" height="398" rx="22" fill="none" stroke="url(#hd-border)" stroke-width="1.3"/>
 </svg>

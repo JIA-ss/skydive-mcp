@@ -183,13 +183,16 @@ struct SessionControl: Decodable {
                   get(input, "Focused") as? Bool == true, let actual = get(input, "Value") as? String,
                   actual.utf8.elementsEqual(value.utf8) else { throw Problem("composer_changed") }
         }
+        let wake = db.watchWrites()
         try editorReady("")
         typeText(text)
         var gate = ComposerGate(expected: text)
         let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+        var checks = 0
         while true {
             guard ProcessInfo.processInfo.systemUptime < deadline else { throw Problem(gate.reason) }
-            usleep(65000)
+            usleep(gate.nextDelayUS(checks: checks))
+            checks += 1
             let input = field()
             let value = input.flatMap { get($0, "Value") as? String }
             let focused = input.flatMap { get($0, "Focused") as? Bool } == true
@@ -209,8 +212,9 @@ struct SessionControl: Decodable {
         submit()
         let addition = Ticket(id: original.id, profile: original.profile, before: high,
                               requestHash: hashText(text), tag: original.tag, url: false)
-        for _ in 0..<40 {
-            usleep(120000)
+        let mergeDeadline = ProcessInfo.processInfo.systemUptime + 4.8
+        while ProcessInfo.processInfo.systemUptime < mergeDeadline {
+            waitForStore(wake, seconds: 0.12)
             let latest = try db.highWater()
             if latest == high { continue }
             guard latest == high + 1, let ack = try db.lookup(addition), ack.id == latest,
@@ -221,5 +225,85 @@ struct SessionControl: Decodable {
             }
         }
         finish(["state": "unconfirmed"], 2)
+    }
+}
+
+// WAL changes are only a scheduling hint. Keep the original timeout on
+// unsupported filesystems, no traffic, or a replaced/closed WAL.
+final class StoreWake {
+    private let file: Int32
+    private let queue: Int32
+
+    init?(_ url: URL) {
+        guard let meta = try? checkedFile(url) else { return nil }
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, opened.st_dev == meta.st_dev, opened.st_ino == meta.st_ino
+        else { close(fd); return nil }
+        let kq = kqueue()
+        guard kq >= 0 else { close(fd); return nil }
+        var request = kevent64_s()
+        request.ident = UInt64(fd)
+        request.filter = Int16(EVFILT_VNODE)
+        request.flags = UInt16(EV_ADD | EV_CLEAR)
+        request.fflags = UInt32(NOTE_WRITE | NOTE_EXTEND)
+        guard kevent64(kq, &request, 1, nil, 0, 0, nil) == 0 else {
+            close(kq); close(fd); return nil
+        }
+        file = fd
+        queue = kq
+    }
+
+    deinit { close(queue); close(file) }
+
+    func changed(within seconds: TimeInterval) -> Bool {
+        var timeout = timespec(tv_sec: 0, tv_nsec: Int(seconds * 1e9))
+        var event = kevent64_s()
+        return kevent64(queue, nil, 0, &event, 1, 0, &timeout) > 0
+            && event.flags & UInt16(EV_ERROR | EV_EOF) == 0
+    }
+}
+
+func waitForStore(_ wake: StoreWake?, seconds: TimeInterval) {
+    let start = ProcessInfo.processInfo.systemUptime
+    // Coalesce write bursts and let a transaction commit before re-reading.
+    let wait = wake?.changed(within: seconds) == true ? min(seconds, 0.016) : seconds
+    let left = wait - (ProcessInfo.processInfo.systemUptime - start)
+    if left > 0 { Thread.sleep(forTimeInterval: left) }
+}
+
+private struct ResultProbe: Decodable {
+    let ticket: String
+    let serial: Int
+}
+
+// Read only an already-bound ticket. Reopen the active store and recheck
+// the ticket and row on every pull, even when the last sample was identical.
+func observeResults() throws {
+    var bound: Ticket?
+    let decoder = JSONDecoder()
+    while let line = readLine() {
+        try autoreleasepool {
+            guard line.utf8.count <= 128 else { throw TaskDB.invalid }
+            let probe = try decoder.decode(ResultProbe.self, from: Data(line.utf8))
+            if bound != nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001)) }
+            let ticket = try Ticket.load(probe.ticket)
+            guard ticket.row != nil, bound == nil || bound == ticket else { throw TaskDB.invalid }
+            bound = ticket
+            let observation: [String: Any]
+            do {
+                let store = try TaskDB()
+                guard let row = try store.lookup(ticket) else { throw TaskDB.invalid }
+                observation = ticket.snapshot(store, row, false)
+            } catch {
+                // Store locks and missing evidence never authorize any control.
+                observation = ["id": ticket.id, "state": "unconfirmed", "request_matched": false]
+            }
+            let output: [String: Any] = ["serial": probe.serial, "observation": observation]
+            let data = try JSONSerialization.data(withJSONObject: output)
+            print(String(decoding: data, as: UTF8.self))
+            fflush(stdout)
+        }
     }
 }

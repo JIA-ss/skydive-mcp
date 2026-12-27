@@ -18,7 +18,7 @@ JOBS = Path.home() / "Library/Application Support/SkydiveMCP/jobs"
 sys.path.insert(0, str(DIST.parent))
 from macos.schema import TOOLS
 
-VERSION = "1.13.7"
+VERSION = "1.13.8"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TARGET = ("window_title", "target_pid", "expected_text", "expected_texts", "expected_control", "progress_markers")
 EXPECT = ("expected_text", "expected_texts", "expected_control")
@@ -246,9 +246,10 @@ def result(job_id, record, reply, session=None):
 def read_result(job_id, wait_ms, session=None):
     check_directory()
     record = load_job(JOBS / job_id)
-    # One native process and one read-only SQLite connection for the full wait.
-    options = ["--wait-ms", str(wait_ms)] if wait_ms else []
-    reply = native("skydive", "result", record["ticket"], *options, timeout=12 + wait_ms / 1000)
+    reply = session.read_bound(record) if session is not None and not wait_ms else None
+    if reply is None:
+        options = ["--wait-ms", str(wait_ms)] if wait_ms else []
+        reply = native("skydive", "result", record["ticket"], *options, timeout=12 + wait_ms / 1000)
     return result(job_id, record, reply, session)
 
 
@@ -288,6 +289,8 @@ def dispatch(name, args, pid, session=None):
         record = load_job(JOBS / job_id)
         if target_fields(record) != fields:
             raise BridgeError("reply_mismatch")
+        if session is not None:
+            session.record = record
         receipt = result(job_id, record, reply, session)
         if reply.get("return_posted") is True:
             receipt["return_posted"] = True
@@ -404,8 +407,9 @@ def doctor():
 
 def serve(options):
     from macos.resident import Connection
-    from macos.reader import WindowReader
+    from macos.reader import ResultReader, WindowReader
     connection = Connection(sys.modules[__name__], reader=WindowReader(DIST / "skydive-target"),
+                            result_factory=ResultReader,
                             notify="--notify" in options, warm="--warm-once" in options)
     output = threading.Lock()
 

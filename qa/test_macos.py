@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 DIST = Path(__file__).resolve().parents[1] / "dist"
 
@@ -106,6 +107,52 @@ class MacBridge(unittest.TestCase):
             output, _ = proc.communicate(timeout=4)
             self.assertEqual(proc.returncode, 0)
             self.assertEqual(json.loads(output)["text"], "New label")
+
+    def test_result_observer_requires_bound_ticket_and_fresh_store(self):
+        from macos.reader import ResultReader
+        self.put("active")
+        with patch.dict(os.environ, self.env):
+            reader = ResultReader(DIST / "skydive", self.ticket.stem)
+            self.addCleanup(reader.close)
+            before = self.ticket.read_bytes()
+            with self.assertRaises(ValueError):
+                reader.read()
+            self.assertEqual(before, self.ticket.read_bytes())
+            reader.close()
+            reader = ResultReader(DIST / "skydive", self.ticket.stem)
+            self.addCleanup(reader.close)
+            self.assertEqual(self.call("result", job_id=self.job)["state"], "pending")
+            bound = self.ticket.read_bytes()
+            self.assertEqual(reader.read()["state"], "pending")
+            proc = reader.process
+            self.put("active", "ASK Which row? " + self.tag)
+            self.assertEqual(reader.read()["text"], "Which row?")
+            self.put("user_takeover")
+            self.assertEqual(reader.read()["state"], "takeover")
+            self.put("done", "OK Completed " + self.tag)
+            self.assertEqual(reader.read()["text"], "Completed")
+            self.assertIs(reader.process, proc)
+            self.assertEqual(self.ticket.read_bytes(), bound)
+            self.db.execute("PRAGMA user_version=5")
+            self.assertEqual(reader.read(), dict(id=self.ticket.stem, state="unconfirmed", request_matched=False))
+            self.db.execute("PRAGMA user_version=4")
+            self.assertEqual(reader.read()["text"], "Completed")
+            reader.close()
+            self.assertIsNotNone(proc.poll())
+
+    def test_observer_rejects_rebound_submission_even_if_new_row_matches(self):
+        from macos.reader import ResultReader
+        self.put("active")
+        self.call("result", job_id=self.job)
+        with patch.dict(os.environ, self.env):
+            reader = ResultReader(DIST / "skydive", self.ticket.stem)
+            self.addCleanup(reader.close)
+            self.assertEqual(reader.read()["state"], "pending")
+            updated = dict(json.loads(self.ticket.read_bytes()), submission="other")
+            self.ticket.write_text(json.dumps(updated))
+            self.db.execute("UPDATE tasks SET record=cast(json_set(cast(record AS TEXT),'$.submission_id','other') AS blob)")
+            with self.assertRaises(ValueError):
+                reader.read()
 
     def test_native_failure_and_unmatched_title(self):
         self.put("done", "OK untrusted unrelated title")

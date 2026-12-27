@@ -1,4 +1,4 @@
-"""One private, read-only window observer per MCP connection. Never reuse evidence."""
+"""Private read-only transports. Reuse the process, never its evidence."""
 import json
 import socket
 import subprocess
@@ -32,7 +32,7 @@ def validate_observation(obs, query):
             raise ValueError("invalid observation indices")
 
 
-class WindowReader:
+class _Reader:
     def __init__(self, path, idle_sec=30, timeout=12):
         self.path = path
         self.idle_sec = idle_sec
@@ -47,7 +47,7 @@ class WindowReader:
         wire, child = socket.socketpair()
         try:
             with child:
-                self.process = subprocess.Popen([self.path, "--observe"], stdin=child, stdout=child,
+                self.process = subprocess.Popen([self.path, self.flag], stdin=child, stdout=child,
                                                 stderr=subprocess.DEVNULL)
         except BaseException:
             wire.close()
@@ -91,7 +91,7 @@ class WindowReader:
             self.closed = True
             self._stop()
 
-    def read(self, query, visible=False):
+    def _exchange(self, **body):
         # If another caller is using the pipe, let this caller run an independent read.
         if not self.lock.acquire(blocking=False):
             return None
@@ -101,18 +101,20 @@ class WindowReader:
             if self.process and self.process.poll() is not None:
                 self._stop()
             if not self.process:
+                if self.sequence and not self.restart:
+                    raise ValueError("bound reader disconnected")
                 self._start()
             self.sequence += 1
             deadline = time.monotonic() + self.timeout
-            body = dict(query=query, visible=visible, serial=self.sequence)
+            body["serial"] = self.sequence
             self.wire.settimeout(self.timeout)
             self.wire.sendall(json.dumps(body).encode()+b"\n")
             data = bytearray()
-            while len(data) < 4096 and not data.endswith(b"\n"):
+            while len(data) < self.limit and not data.endswith(b"\n"):
                 self.wire.settimeout(max(0, deadline - time.monotonic()))
-                part = self.wire.recv(4096-len(data))
+                part = self.wire.recv(self.limit-len(data))
                 if not part:
-                    raise ValueError("window reader disconnected")
+                    raise ValueError("reader disconnected")
                 data.extend(part)
             if not data.endswith(b"\n"):
                 raise ValueError("oversized observation")
@@ -121,7 +123,7 @@ class WindowReader:
                     or reply["serial"] != self.sequence):
                 raise ValueError("wrong observation")
             obs = reply.get("observation")
-            validate_observation(obs, query)
+            self.validate(obs, body)
             self.last = time.monotonic()
             return obs
         except (ValueError, OSError, RecursionError):
@@ -129,3 +131,38 @@ class WindowReader:
             raise
         finally:
             self.lock.release()
+
+
+class WindowReader(_Reader):
+    flag = "--observe"
+    limit = 4096
+    restart = True
+
+    def read(self, query, visible=False):
+        return self._exchange(query=query, visible=visible)
+
+    def validate(self, obs, body):
+        validate_observation(obs, body["query"])
+
+
+class ResultReader(_Reader):
+    flag = "--observe-result"
+    limit = 160 * 1024  # A title can contain 64 KiB of JSON-escaped text.
+    restart = False
+
+    def __init__(self, path, ticket):
+        super().__init__(path)
+        self.ticket = ticket
+
+    def read(self):
+        return self._exchange(ticket=self.ticket)
+
+    def validate(self, obs, body):
+        if obs == {"id": self.ticket, "state": "unconfirmed", "request_matched": False}:
+            return
+        if (not isinstance(obs, dict) or obs.get("id") != self.ticket
+                or obs.get("request_matched") is not True
+                or obs.get("state") not in ("pending", "question", "takeover", "result", "failed", "unverified")
+                or type(obs.get("active")) is not bool
+                or ("text" in obs and not isinstance(obs["text"], str))):
+            raise ValueError("invalid result")

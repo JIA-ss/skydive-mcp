@@ -228,6 +228,8 @@ class Resident(unittest.TestCase):
         self.assertEqual(receipt["steer_state"], "merged")
         self.assertEqual(receipt["event"], "verified")
         self.assertEqual(self.actions[0]["question"], "Which label?")
+        self.assertIn("立即结束本次等待", self.actions[0]["instruction"])
+        self.assertIn("ASK", self.actions[0]["instruction"])
         self.assertEqual(len(self.actions), 1)
         self.assertNotIn("Which label", json.dumps(receipt["timeline"]))
 
@@ -239,7 +241,47 @@ class Resident(unittest.TestCase):
         self.call("steer", job_id=ack["job_id"], window_title="First", target_pid=33,
                   revision=0, instruction="Blue")
         self.assertIn("Select one", self.actions[0]["instruction"])
+        self.assertIn("立即结束本次等待", self.actions[0]["instruction"])
+        self.assertNotIn("ASK", self.actions[0]["instruction"])
+        self.assertNotIn("安静等待", self.actions[0]["instruction"])
         self.assertTrue(self.until(ack["job_id"], "finished")["verified"])
+
+    def test_bound_monitor_rejects_replaced_target_and_ticket(self):
+        job = Job(self.conn, self.args)
+        job.record = dict(window_title="First", target_pid=33, ticket="ZK123456")
+        for key, value in (("target_pid", 44), ("window_title", "Second"), ("ticket", "ZK123457")):
+            with self.assertRaisesRegex(m.BridgeError, "reply_mismatch"):
+                job.read_bound(dict(job.record, **{key: value}))
+
+    def test_monitor_unavailable_falls_back_only_before_first_pull(self):
+        from macos.reader import ResultReader
+        job = Job(self.conn, self.args)
+        job.data.update(request_matched=True)
+        self.conn.result_factory = lambda _, ticket: ResultReader(m.JOBS / "missing", ticket)
+        self.assertIsNone(job.read_bound(dict(ticket="ZK123456")))
+        self.assertTrue(job.reader_failed)
+        self.assertIsNone(job.result_reader)
+
+    def test_monitor_error_cannot_silently_rebind(self):
+        from macos.reader import ResultReader
+        job = Job(self.conn, self.args)
+        job.data.update(request_matched=True)
+        self.conn.result_factory = ResultReader
+        job.result_reader = ResultReader(m.DIST / "skydive", "ZK123456")
+        job.result_reader.sequence = 1
+        with self.assertRaisesRegex(m.BridgeError, "reply_mismatch"):
+            job.read_bound(dict(ticket="ZK123456"))
+        self.assertFalse(job.reader_failed)
+
+    def test_unconfirmed_sample_keeps_the_existing_reader(self):
+        job = Job(self.conn, self.args)
+        job.data.update(request_matched=False)
+        record = dict(ticket="ZK123456")
+        class BoundOnly:
+            def read(self):
+                return dict(state="pending", id=record["ticket"])
+        job.result_reader = BoundOnly()
+        self.assertEqual(job.read_bound(record)["state"], "pending")
 
     def test_pause_requires_stop_proof_from_the_bound_session(self):
         m.check_directory()

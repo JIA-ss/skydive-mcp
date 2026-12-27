@@ -1,12 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 155 26" width="155" height="26" role="img" aria-label="Windows x64 .NET 4.8">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 162 26" width="162" height="26" role="img" aria-label="Windows x64 .NET 4.8">
   <defs>
-    <clipPath id="bw-clip"><rect width="155" height="26" rx="6"/></clipPath>
+    <clipPath id="bw-clip"><rect width="162" height="26" rx="7"/></clipPath>
+    <linearGradient id="bw-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="bw-right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
   </defs>
-  <g clip-path="url(#bw-clip)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600">
-    <rect width="68" height="26" fill="#1E293B"/>
-    <rect x="68" width="87" height="26" fill="#0F766E"/>
-    <text x="34" y="17" fill="#E2E8F0" text-anchor="middle">Windows</text>
-    <text x="111.5" y="17" fill="#FFFFFF" text-anchor="middle">x64 · .NET 4.8</text>
+  <g clip-path="url(#bw-clip)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600">
+    <rect width="70" height="26" fill="url(#bw-left)"/>
+    <rect x="70" width="92" height="26" fill="url(#bw-right)"/>
+    <text x="35" y="17" fill="#E2E8F0" text-anchor="middle">Windows</text>
+    <text x="116" y="17" fill="#FFFFFF" text-anchor="middle">x64 · .NET 4.8</text>
   </g>
-  <rect x="0.5" y="0.5" width="154" height="25" rx="5.5" fill="none" stroke="#334155" stroke-opacity="0.5"/>
+  <rect x="0.5" y="0.5" width="161" height="25" rx="6.5" fill="none" stroke="#2DD4BF" stroke-opacity="0.28"/>
 </svg>

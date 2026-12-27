@@ -90,6 +90,8 @@ class Job:
         if self.mode:
             self.data.update(session_mode=self.mode, steer_revision=0, steer_ready=False, steer_state="starting")
         self.details = {}
+        self.record = self.result_reader = None
+        self.reader_failed = False
         self.epoch = self.high = self.question = self.answered = self.ready_at = None
         self.used = set()
         self.invalid = False
@@ -118,6 +120,25 @@ class Job:
 
     def observe_native(self, reply):
         self.details = {k: reply.get(k) for k in ("id", "row", "epoch", "high", "active", "text", "state")}
+
+    def read_bound(self, record):
+        if self.record is not None and self.record != record:
+            raise self.m.BridgeError("reply_mismatch")
+        if self.result_reader is None:
+            if not self.owner.result_factory or self.reader_failed or not self.data.get("request_matched"):
+                return None
+            self.result_reader = self.owner.result_factory(self.m.DIST / "skydive", record["ticket"])
+        try:
+            return self.result_reader.read()
+        except (OSError, ValueError, RecursionError) as exc:
+            # Never silently rebind after a protocol or identity failure.
+            # Only a failure to launch permits a one-shot read instead.
+            if self.result_reader.sequence:
+                raise self.m.BridgeError("reply_mismatch") from exc
+            self.reader_failed = True
+            self.result_reader.close()
+            self.result_reader = None
+            return None
 
     def publish(self, change, stage=None):
         with self.condition:
@@ -195,10 +216,11 @@ class Job:
             if message.strip() in self.used:
                 return rejected("duplicate_instruction")
             revision = d["steer_revision"] + 1
-            prefix = "同一任务补充%d。只执行原授权范围内尚未完成的动作，勿重复已完成的动作。" % revision
+            prefix = "同一任务补充%d。立即结束本次等待，只执行原授权范围内尚未完成的动作，勿重复已完成的动作。" % revision
             if self.mode == "warmup" and not self.used:
                 message = "【任务】" + self.args["instruction"] + "【补充】" + message
-            task = self.m.build_task(dict(self.args, instruction=prefix + message, session_mode="live"))
+            task = self.m.build_task(dict(self.args, instruction=prefix + message,
+                                          session_mode="live" if self.mode == "live" else None))
             self.used.add(args["instruction"].strip())
             self.publish(dict(steer_state="accepted", steer_ready=False, steer_revision=revision))
             try:
@@ -330,6 +352,7 @@ class Job:
         while True:
             with self.io:
                 if not first:
+                    self.details = {}
                     try:
                         receipt = self.m.read_result(self.job_id, 0, self)
                     except self.m.BridgeError as exc:
@@ -372,7 +395,11 @@ class Job:
             if self.cancelled.is_set():
                 time.sleep(0.18)
             else:
-                self.cancelled.wait(0.24)
+                # Short bursts for new activity. Keep the quieter cadence for
+                # long-running jobs, unavailable stores and one-shot readers.
+                fast = (self.owner.result_factory and not self.reader_failed
+                        and receipt.get("request_matched") and time.monotonic() - self.changed < 2)
+                self.cancelled.wait(0.10 if fast else 0.24)
 
     def run(self):
         m = self.m
@@ -380,11 +407,14 @@ class Job:
             self.publish({}, "starting")
             if self.fixture:
                 time.sleep(0.25)
-            receipt = self.poll(m.call("skydive_send", self.args, self))
+            receipt = self.poll(m.call("skydive_send", self.args, self, observer=self.owner.observe))
         except m.BridgeError as exc:
             receipt = rejected(str(exc))
         except Exception:
             receipt = rejected("outcome_unknown")
+        finally:
+            if self.result_reader:
+                self.result_reader.close()
         if self.focus_samples:
             receipt.update(focus_trace=dict(transitions=[f"{t} {kind}" for t,kind in self.focus_samples],
                                             changes=len(self.focus_samples)-1, last=self.focus_samples[-1][1]),
@@ -441,8 +471,9 @@ class Job:
 
 
 class Connection:
-    def __init__(self, m, notify=False, warm=False, reader=None):
+    def __init__(self, m, notify=False, warm=False, reader=None, result_factory=None):
         self.reader = reader
+        self.result_factory = result_factory
         self.m = m
         self.notify = notify
         self.warm_state = "disabled"

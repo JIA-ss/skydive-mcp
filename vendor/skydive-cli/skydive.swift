@@ -80,7 +80,7 @@ struct Record: Codable {
 }
 
 // The original request and reply stay in the client. Store only correlation metadata.
-struct Ticket: Codable {
+struct Ticket: Codable, Equatable {
   let id: String
   let profile: String
   let before: Int64
@@ -149,6 +149,9 @@ struct Ticket: Codable {
 final class TaskDB {
   private let db: OpaquePointer
   private let file: URL
+  #if SKYDIVE_MCP
+  func watchWrites() -> StoreWake? { StoreWake(URL(fileURLWithPath: file.path + "-wal")) }
+  #endif
   let profile: String
   static let invalid = Problem("Skydive 任务库不可用，需唯一的活动配置和 schema 4。")
   static func identity(_ file: URL) throws -> String {
@@ -352,6 +355,9 @@ func capture(_ id: String, target: String, idle: () -> Bool) -> Never {
 
 #if SKYDIVE_MCP
 let rawArgs = Array(CommandLine.arguments.dropFirst())
+if rawArgs == ["--observe-result"] {
+  do { try observeResults(); exit(0) } catch { exit(2) }
+}
 let control: SessionControl? = {
   guard rawArgs == ["--mcp-control"] else { return nil }
   guard let input = try? JSONDecoder().decode(SessionControl.self, from: FileHandle.standardInput.readDataToEndOfFile())
@@ -401,6 +407,8 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, timings: [String: Int] = [:],
   #if SKYDIVE_MCP
   // poll() starts immediately after submitKey(). The lookup may take several seconds.
   let posted = mcpRequest == nil ? nil : clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+  // Arm before the first read. A write only wakes the next ticket lookup.
+  let wake = (posted != nil || mcpWait != nil) ? store.watchWrites() : nil
   #endif
   let start = ProcessInfo.processInfo.systemUptime
   let until = start + (command == "send" ? 8 : 90)
@@ -455,7 +463,7 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, timings: [String: Int] = [:],
     if let wait = mcpWait, state == "pending" {
       let left = start + wait - ProcessInfo.processInfo.systemUptime
       if left > 0 {
-        Thread.sleep(forTimeInterval: min(left, 0.32))
+        waitForStore(wake, seconds: min(left, 0.32))
         continue
       }
     }
@@ -469,8 +477,8 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, timings: [String: Int] = [:],
     }
     #if SKYDIVE_MCP
     // The first record usually arrives within a few seconds. Back off on cold starts.
-    if mcpRequest != nil && now - start < 4 {
-      usleep(90000)
+    if mcpRequest != nil {
+      waitForStore(wake, seconds: now - start < 4 ? 0.09 : 0.32)
       continue
     }
     #endif
