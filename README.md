@@ -7,16 +7,16 @@
 </picture>
 
 <p>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.8/skydive-mcp-1.13.8-macos-arm64.zip"><img src="docs/readme/badge-macos.svg" alt="macOS 26+ Apple Silicon" height="26" /></a>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.8/skydive-mcp-1.13.8-windows-x64.zip"><img src="docs/readme/badge-windows.svg" alt="Windows x64 .NET 4.8" height="26" /></a>
-  <a href="https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.8"><img src="docs/readme/badge-release.svg" alt="Release v1.13.8" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-macos-arm64.zip"><img src="docs/readme/badge-macos.svg" alt="macOS 26+ Apple Silicon" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-windows-x64.zip"><img src="docs/readme/badge-windows.svg" alt="Windows x64 .NET 4.8" height="26" /></a>
+  <a href="https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.9"><img src="docs/readme/badge-release.svg" alt="Release v1.13.9" height="26" /></a>
   <a href="LICENSE"><img src="docs/readme/badge-community.svg" alt="独立社区项目 MIT" height="26" /></a>
 </p>
 
-<p>在 Codex、Gemini 等 MCP 客户端里，把桌面任务交给本机的 <a href="https://learn.chatgpt.com/docs/features/skydive">Skydive</a>。<br/>
+<p>在 Claude Code、Codex、Gemini 等 MCP 客户端里，把桌面任务交给本机的 <a href="https://learn.chatgpt.com/docs/features/skydive">Skydive</a>。<br/>
 主 AI 给出目标，Skydive 观察并操作窗口。你可以跟进进度、补充信息、核对结果。</p>
 
-**[下载 macOS (Apple Silicon)](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.8/skydive-mcp-1.13.8-macos-arm64.zip)** · **[下载 Windows (x64)](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.8/skydive-mcp-1.13.8-windows-x64.zip)** · [发布说明与校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.8)
+**[下载 macOS (Apple Silicon)](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-macos-arm64.zip)** · **[下载 Windows (x64)](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-windows-x64.zip)** · [发布说明与校验文件](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.9)
 
 [快速开始](#快速开始) · [验证首个任务](#验证首个任务) · [工具一览](#工具一览) · [常见排障](#常见排障) · [安全说明](SECURITY.md) · [通用技能](skills/skydive)
 
@@ -80,9 +80,25 @@ printf '%s\n' "$PWD/dist/skydive-mcp"
 
 - 按需调整参数：禁止提权弹窗改用 `--no-panel-uac`；预热检查或本机通知追加 `--warm-once`、`--notify`；单用户单连接连续派发可追加 `--session-panel`（获准面板助手空闲 5 分钟退出，默认逐次申请）。
 - 源码构建或 Python 入口：PowerShell 运行 `./build.ps1`，或在 MCP 客户端填写 Python 绝对路径，参数依次为 `"-I"`、`"-B"` 与 `skydive_mcp.py` 绝对路径。
-- 进阶能力见 [Windows 使用说明](RESIDENT.md)。历史参考的 [Windows 上游文档](README.windows-upstream.md) 预编译包不含本仓库异步接口，请使用上述构建或 v1.13.8 发布包。
+- 进阶能力见 [Windows 使用说明](RESIDENT.md)。历史参考的 [Windows 上游文档](README.windows-upstream.md) 预编译包不含本仓库异步接口，请使用上述构建或 v1.13.9 发布包。
 
 可将 [通用技能目录](skills/skydive) 链接到客户端技能目录，让主 AI 自动遵循单窗派发与核验约束。
+
+### 接入 Claude Code
+
+在包的根目录运行以下命令，为当前用户注册服务并链接技能，然后新开会话。Windows 请改用上文的程序路径与参数。
+
+```sh
+claude mcp add --scope user skydive -- "$PWD/dist/skydive-mcp" --stdio
+mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+ln -s "$PWD/skills/skydive" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/skydive"
+claude mcp get skydive
+```
+
+- 使用独立 `CLAUDE_CONFIG_DIR` 的宿主不会读取 `~/.claude/skills`，需在各自的配置目录建立链接。两端服务都会在握手时下发精简流程，未装技能时仍可按流程派发。
+- Claude Code 默认按需加载工具。持续任务用 `wait_ms=0` 派发，再用 `skydive_result(wait_ms=30000)` 跟进。超过两分钟的单次调用默认转入后台，`claude -p` 会丢失其结果。
+- 免去逐次确认可在权限设置中允许 `mcp__skydive__*`。这会同时放行桌面操作，请按需选择，或只允许 `mcp__skydive__skydive_status` 等只读工具。
+- 检查脚本只在源码仓库中提供，发布包不含 `qa` 目录。在仓库根目录运行 `python3 -B qa/claude_host.py`，用一次真实 Claude 回合检查发现与状态，会消耗 Claude 用量。追加 `--live` 会操作本地练习窗口，并消耗 Skydive 额度。
 
 ---
 
@@ -176,7 +192,7 @@ Windows 在桥接期间持续检查窗口，macOS 在派发前、发送回车前
 
 ## 进阶参考与离线测试
 
-**macOS v1.13.8**　等待首次匹配或重连查询时，任务库写入可提前唤醒读取。通知只触发复查。跟进同一任务时复用读取进程，每次重新打开只读任务库，核对请求与提交记录。面板忙碌、焦点改变或输入被修改时都不会强按回车。原生服务启动和执行时间仍会波动。
+**macOS v1.13.9**　状态、核验、补充或设置读取卡住时，仍会立即受理 `skydive_stop`。等待首次匹配或重连查询时，任务库写入可提前唤醒读取。通知只触发复查。跟进同一任务时复用读取进程，每次重新打开只读任务库，核对请求与提交记录。面板忙碌、焦点改变或输入被修改时都不会强按回车。原生服务启动和执行时间仍会波动。
 
 日常离线回归不连接真实 Skydive，也不消耗账号额度：
 

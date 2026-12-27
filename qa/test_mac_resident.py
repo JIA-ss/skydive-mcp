@@ -1,10 +1,13 @@
 """Connection and native boundary tests using synthetic, in-process desktop state."""
 import json
+import os
 from pathlib import Path
+import queue
 import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +90,45 @@ class Resident(unittest.TestCase):
                 break
             seq = result["progress_seq"]
         self.fail(str(result))
+
+    def test_stop_is_serviced_while_native_reads_hang(self):
+        self.state = "pending"
+        job = self.call("send", **dict(self.args, wait_ms=0))["job_id"]
+        self.assertTrue(self.ready.wait(3))
+        hung, release, replies = threading.Semaphore(0), threading.Event(), queue.Queue()
+        self.addCleanup(release.set)
+
+        def native(binary, *args, **kw):
+            if args == ("status",) or binary == "skydive-extras":
+                hung.release()
+                release.wait(10)
+                return dict(state="idle", ready=True, result_store=True, input_idle=True)
+            return self.native(binary, *args, **kw)
+
+        source, sink = os.pipe()
+        with os.fdopen(source, "rb") as stdin, os.fdopen(sink, "w") as wire, \
+                patch.object(m, "native", native), patch.object(m.sys, "stdin", SimpleNamespace(buffer=stdin)), \
+                patch.object(m, "print", lambda text, flush: replies.put(json.loads(text)), create=True), \
+                patch("macos.resident.Connection", return_value=self.conn):
+            server = threading.Thread(target=m.serve, args=(set(),))
+            server.start()
+            for number, tool in enumerate(("skydive_status", "skydive_preferences", "skydive_stop"), 1):
+                if tool == "skydive_stop":
+                    self.assertTrue(hung.acquire(timeout=3) and hung.acquire(timeout=3))
+                print(json.dumps(dict(jsonrpc="2.0", id=number, method="tools/call",
+                                      params=dict(name=tool, arguments={}))), file=wire, flush=True)
+            try:
+                first = replies.get(timeout=3)
+            finally:
+                release.set()
+                wire.close()
+                server.join(10)
+        self.assertFalse(server.is_alive())
+        self.assertEqual(first["id"], 3)
+        self.assertEqual(first["result"]["structuredContent"]["state"], "cancellation_requested")
+        self.assertTrue((m.JOBS / (job + ".cancel")).is_file())
+        # Closing stdin must not drop reads that were already accepted.
+        self.assertEqual({replies.get_nowait()["id"] for _ in range(2)}, {1, 2})
 
     def test_return_and_match_timestamps_are_distinct(self):
         job = Job(self.conn, self.args)

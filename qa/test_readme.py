@@ -1,4 +1,5 @@
 """Keep the GitHub landing page in sync with both release artifacts."""
+import json
 from pathlib import Path
 import re
 import unittest
@@ -19,6 +20,11 @@ class LandingPage(unittest.TestCase):
             self.assertIn(f"/releases/download/v{version}/skydive-mcp-{version}-{platform}.zip", README)
         self.assertIn("/releases/tag/v" + version, README)
         self.assertIn("v" + version, (ROOT/"docs/readme/badge-release.svg").read_text(encoding="utf-8"))
+
+    def test_shared_server_instructions(self):
+        source = (ROOT / "src/Server.cs").read_text(encoding="utf-8")
+        text = re.search(r'instructions=("(?:[^"\\]|\\.)*")', source).group(1)
+        self.assertEqual(json.loads(text), skydive_mcp.INSTRUCTIONS)
 
     def test_local_artwork(self):
         refs = set(re.findall(r'(?:src|srcset)="([^"]+)"', README))

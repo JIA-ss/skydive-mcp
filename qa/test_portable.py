@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,11 @@ class Contract(unittest.TestCase):
         info = m.rpc(dict(method="initialize", params={"protocolVersion": "2025-06-18"}))
         self.assertEqual(info["protocolVersion"], "2025-06-18")
         self.assertEqual(info["serverInfo"]["name"], "skydive-mcp")
+        # Claude Code truncates server instructions at 4096 characters.
+        self.assertLessEqual(len(info["instructions"]), 4096)
+        named = set(re.findall(r"skydive_[a-z_]+", info["instructions"]))
+        self.assertLessEqual({"skydive_status", "skydive_send", "skydive_result", "skydive_stop"}, named)
+        self.assertLessEqual(named, {tool["name"] for tool in m.TOOLS})
 
     def test_invalid(self):
         for fields in [dict(instruction="one\ntwo"), dict(instruction=""), dict(target_pid=True),

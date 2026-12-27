@@ -750,10 +750,13 @@ class Connection:
                 return rejected("note_unavailable")
             return dict(ok=True, state="read", job_id=args["job_id"], task_note=item.get("task_note"),
                         native_file_count=item.get("native_file_count"), native_contents_available=False)
+        payload = json.dumps(dict(args, operation=op)) + "\n"
+        if op == "preferences" and not args:
+            # Allowed during a job, so never hold the lock that stop needs.
+            return self.m.native("skydive-extras", payload=payload)
         with self.lock:
-            if (self.active or self.chain) and not (op == "preferences" and not args):
+            if self.active or self.chain:
                 return rejected("busy")
-            payload = json.dumps(dict(args, operation=op)) + "\n"
             if op != "annotate":
                 return self.m.native("skydive-extras", payload=payload)
             self.clear()

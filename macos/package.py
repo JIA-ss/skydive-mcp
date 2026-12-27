@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-name = "skydive-mcp-1.13.8-macos-" + platform.machine()
+name = "skydive-mcp-1.13.9-macos-" + platform.machine()
 with tempfile.TemporaryDirectory(dir=DIST) as temporary:
     stage = Path(temporary) / name
     for relative in ("README.md", "SECURITY.md", "RESIDENT.md", "THIRD-PARTY.txt", "LICENSE",

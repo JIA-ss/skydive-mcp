@@ -91,6 +91,8 @@ class ReaderTests(unittest.TestCase):
         reader.read(self.args)
         first = reader.process
         self.assertEqual(first.wait(timeout=3), 0)
+        with reader.lock:  # The child exits before the expiry timer finishes reaping it.
+            self.assertIsNone(reader.process)
         self.assertTrue(reader.read(self.args)["observed"])
         self.assertIsNot(first, reader.process)
 

@@ -20,9 +20,16 @@ The coordinating AI defines the outcome, provides the relevant business context,
 
 For ongoing tasks, use `skydive_send(wait_ms=0)` and keep the same connection. Read each change with `skydive_result(job_id, after_progress=progress_seq, wait_ms=30000)`. Advance the cursor and report meaningful changes. Never infer a successful step from activity counts alone. If clarification may be needed while work is in progress, select live mode at dispatch. Let the coordinating AI decide how to handle questions, unexpected changes and results. Recheck the actual application or downstream evidence before reporting success.
 
+## Claude Code
+
+- Claude Code defers MCP schemas by default. Before the first dispatch load `skydive_status`, `skydive_send`, `skydive_result`, `skydive_stop` and `skydive_steer` in one ToolSearch call. The prefix is `mcp__skydive__` when the server is named `skydive`.
+- Dispatch with `wait_ms=0`, then wait with `skydive_result(wait_ms=30000)`. Claude Code moves MCP calls longer than two minutes to the background by default, and `claude -p` loses the result of such a call.
+- Do not run `skydive_send`, `skydive_run` or `skydive_chain` in parallel with each other or with another desktop controller. Keep each job in the session that dispatched it.
+- Never rely on interrupting the turn to cancel. On macOS it ends only the wait. On Windows it can also request cancellation of a blocking `skydive_send`. Call `skydive_stop` to cancel the job, then read the original result.
+
 ## Platform capabilities
 
-Use the same 14-tool workflow on Windows and macOS 1.13.8. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
+Use the same 14-tool workflow on Windows and macOS 1.13.9. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
 
 On Mac, `execution_surface=shared_desktop` and `independent_input=false` mean that asynchronous work still shares the user's screen and input. If the user requires uninterrupted foreground use, stick to read-only checks or dedicated APIs. Do not activate a window, dispatch a task, start warmup or run a foreground self-test under that constraint. A mirrored screen does not isolate input.
 
