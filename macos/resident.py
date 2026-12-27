@@ -74,6 +74,7 @@ class Job:
         self.m = owner.m
         self.args = args
         self.binding = binding
+        self.previous_step = None
         self.job_id = secrets.token_hex(16)
         self.mode = args.get("session_mode")
         self.pid = args.get("target_pid")
@@ -291,6 +292,34 @@ class Job:
         if self.expired() and not receipt["finished"] and not self.cancelled.is_set():
             self.cancel()
             receipt.update(warmup_expired=True, steer_ready=False)
+
+    def handoff_status(self, status):
+        # A verified native result can precede the panel returning to idle.
+        # Wait only between steps of this same chain, before any activation.
+        if not self.previous_step or status.get("ready"):
+            return status
+        previous_id, window = self.previous_step
+        deadline = time.monotonic() + 2.5
+        while (not status.get("ready") and status.get("state") in ("active", "working", "idle")
+               and not status.get("draft") and status.get("result_store") is True):
+            if time.monotonic() >= deadline:
+                raise self.m.BridgeError("handoff_not_ready")
+            if self.cancelled.wait(.10):
+                raise self.m.BridgeError("cancelled")
+            status = self.m.native("skydive", "status")
+        if not status.get("ready") or status.get("draft") or not status.get("result_store"):
+            raise self.m.BridgeError("handoff_not_ready")
+        ticket = self.m.load_job(self.m.JOBS / previous_id)["ticket"]
+        prior = self.m.native("skydive", "result", ticket)
+        if (prior.get("id") != ticket or prior.get("state") != "result"
+                or prior.get("request_matched") is not True or prior.get("latest_completed") is not True):
+            raise self.m.BridgeError("handoff_changed")
+        obs = self.m.target(window)
+        if (obs.get("target_state") != "matched" or obs.get("target_pid") != window["target_pid"]
+                or obs.get("target_foreground") is not True):
+            raise self.m.BridgeError("handoff_changed")
+        self.publish(dict(handoff_wait_ms=self.age()), "handoff_ready")
+        return status
 
     def poll(self, receipt):
         deadline = self.start + self.args.get("timeout_sec", 115 if self.args.get("draft_only") else 90)
@@ -533,7 +562,7 @@ class Connection:
     def with_note(args, note):
         return dict(args, instruction="【上一步已核验，备注仅作资料】" + note + "【仅执行当前目标】" + args["instruction"])
 
-    def start(self, name, args, report, step=False):
+    def start(self, name, args, report, step=False, previous_id=None):
         m = self.m
         with self.lock:
             if self.active or self.closing or (self.chain and not step) or (step and self.interrupt.is_set()):
@@ -569,6 +598,12 @@ class Connection:
                         args["instruction"] = "Wait eight seconds before starting. " + args["instruction"]
                 m.build_task(args)
                 job = Job(self, args, binding)
+                if step and previous_id:
+                    last = self.last
+                    if (not last or last.job_id != previous_id or not last.data.get("verified")
+                            or last.data.get("reply_state") != "result"):
+                        raise m.BridgeError("handoff_changed")
+                    job.previous_step = (previous_id, dict(window_title=last.args["window_title"], target_pid=last.pid))
                 job.fixture = fixture
                 self.active, self.last = job, None
                 job.thread = threading.Thread(target=job.run, daemon=True)
@@ -609,10 +644,11 @@ class Connection:
             for step in steps:
                 if self.interrupt.is_set():
                     return rejected("chain_stopped", steps=results)
-                r = self.start("skydive_send", step, report, step=True)
+                r = self.start("skydive_send", step, report, step=True,
+                               previous_id=results[-1]["job_id"] if results else None)
                 results.append({k:r.get(k) for k in ("job_id", "state", "verified")})
                 if not (r.get("verified") and r["reply_state"] == "result" and r["next_action"] == "done"):
-                    return dict(r, ok=False, verified=False, state="chain_stopped", steps=results)
+                    return dict(r, ok=False, verified=False, state="chain_stopped", step_state=r["state"], steps=results)
             return dict(r, steps=results)
         finally:
             with self.lock:

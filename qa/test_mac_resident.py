@@ -120,6 +120,43 @@ class Resident(unittest.TestCase):
             self.assertEqual(target.call_count, 3)
             self.assertEqual(set(target.call_args.args[0]), {"target_pid", "window_title", "progress_markers"})
 
+    def test_chain_waits_for_same_verified_session_before_switch(self):
+        for changed in (False, True):
+            self.payloads.clear()
+            self.visible.clear()
+            self.conn.last = None
+            busy = True
+            def native(binary, *argv, **kw):
+                nonlocal busy
+                if argv == ("status",) and len(self.payloads) == 1 and busy:
+                    busy = False
+                    return dict(state="working", ready=False, draft=False, result_store=True)
+                reply = self.native(binary, *argv, **kw)
+                if argv[:1] == ("result",):
+                    reply["latest_completed"] = not changed
+                return reply
+            with patch.object(m, "native", native):
+                steps = [self.args, dict(self.args, window_title="Second", target_pid=44)]
+                row = self.call("chain", steps=steps)
+            self.assertEqual(len(self.payloads), 1 if changed else 2)
+            self.assertEqual(row["verified"], not changed)
+            if changed:
+                self.assertEqual(row["step_state"], "handoff_changed")
+            else:
+                self.assertGreaterEqual(row["handoff_wait_ms"], 100)
+
+    def test_handoff_rejects_draft_and_honors_cancel_without_polling(self):
+        job = Job(self.conn, self.args)
+        job.previous_step = ("a"*32, {})
+        status = dict(state="idle", ready=False, draft=True, result_store=True)
+        with patch.object(m, "native") as native:
+            with self.assertRaisesRegex(m.BridgeError, "handoff_not_ready"):
+                job.handoff_status(status)
+            job.cancelled.set()
+            with self.assertRaisesRegex(m.BridgeError, "cancelled"):
+                job.handoff_status(dict(status, state="active", draft=False))
+            native.assert_not_called()
+
     def test_chain_and_durable_receipts(self):
         steps = [dict(self.args, task_note="Review blue label"), dict(self.args, window_title="Second",
                                                                    target_pid=44, task_note="Next")]

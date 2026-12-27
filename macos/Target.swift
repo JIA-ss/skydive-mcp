@@ -17,6 +17,7 @@ struct Target {
         let decoder = JSONDecoder(), encoder = JSONEncoder()
         let flags = Array(CommandLine.arguments.dropFirst())
         if flags == ["--observe"] {
+            var first = true
             while let line = readLine() {
                 try autoreleasepool {
                     guard line.utf8.count <= 32768,
@@ -24,7 +25,8 @@ struct Target {
                     else { exit(2) }
                     // Allow workspace notifications to arrive. Each lookup still
                     // re-resolves the running app, title and controls from scratch.
-                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+                    if !first { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001)) }
+                    first = false
                     let observation = probe.query.inspect(visible: probe.visible)
                     let data = try encoder.encode(Sample(serial: probe.serial, observation: observation))
                     print(String(decoding:data, as: UTF8.self))

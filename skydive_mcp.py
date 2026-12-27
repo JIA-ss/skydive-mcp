@@ -315,6 +315,8 @@ def call(name, args, session=None, observer=None):
         return verify(args)
 
     status = native("skydive", "status")
+    if session is not None:
+        status = session.handoff_status(status)
     if "window_title" in args:
         status.update(observer(args, visible=True) if observer else target(args, "--visible"))
         if session is not None:

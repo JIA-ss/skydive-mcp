@@ -55,6 +55,21 @@ class MacBridge(unittest.TestCase):
                                  check=True, timeout=10)
         return json.loads(process.stdout)["result"]["structuredContent"]
 
+    def test_handoff_requires_latest_completed_ticket_and_empty_queue(self):
+        def eligible():
+            native = subprocess.run([DIST/"skydive", "result", self.ticket.stem], env=self.env,
+                                    check=True, timeout=5, capture_output=True)
+            return json.loads(native.stdout).get("latest_completed") is True
+        self.put("done", "OK Done " + self.tag)
+        self.assertFalse(eligible())  # no queue evidence
+        self.db.execute("CREATE TABLE pending(sequence INTEGER)")
+        self.assertTrue(eligible())
+        self.db.execute("INSERT INTO pending VALUES (1)")
+        self.assertFalse(eligible())
+        self.db.execute("DELETE FROM pending")
+        self.db.execute("INSERT INTO tasks VALUES (2,x'00')")
+        self.assertFalse(eligible())
+
     def test_minimal_path_launcher(self):
         self.put("active")
         self.env["PATH"] = "/nonexistent"

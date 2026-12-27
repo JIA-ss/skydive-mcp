@@ -93,6 +93,14 @@ extension Ticket {
         out["state"] = state
         out["id"] = id
         out["request_matched"] = true
+        if state == "result", row.hidden == false, row.state == "done",
+           (row.reason ?? "").isEmpty || row.reason == "success" {
+            // Used only for a bounded chain handoff. Missing queue evidence
+            // cannot authorize a delayed switch to the next window.
+            out["latest_completed"] = (try? db.scalar("""
+              SELECT NOT EXISTS(SELECT 1 FROM pending) AND (SELECT MAX(id) FROM tasks)=\(row.id)
+              """)) == 1
+        }
         out["text"] = text
         out["active"] = row.state == "active" && row.hidden != true
         let stopped = ["cancelled", "canceled", "stopped"]
