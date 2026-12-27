@@ -11,7 +11,7 @@ DIST = ROOT / "dist"
 name = "skydive-mcp-1.13.9-macos-" + platform.machine()
 with tempfile.TemporaryDirectory(dir=DIST) as temporary:
     stage = Path(temporary) / name
-    for relative in ("README.md", "SECURITY.md", "RESIDENT.md", "THIRD-PARTY.txt", "LICENSE",
+    for relative in ("README.md", "README.zh-CN.md", "docs/reference.md", "docs/reference.zh-CN.md", "SECURITY.md", "RESIDENT.md", "THIRD-PARTY.txt", "LICENSE",
                      "LICENSE.skydive-cli", "README.windows-upstream.md", "vendor/skydive-cli/LICENSE",
                      "skydive_mcp.py", "macos/__init__.py", "macos/schema.py",
                      "macos/resident.py", "macos/reader.py", "macos/wake.py", "skills/skydive/SKILL.md",
@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(dir=DIST) as temporary:
         output.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / relative, output)
     artwork = stage / "docs/readme"
-    artwork.mkdir(parents=True)
+    artwork.mkdir(parents=True, exist_ok=True)
     for asset in (ROOT/"docs/readme").glob("*.svg"):
         if asset.is_symlink():
             raise ValueError("README graphics must be regular files")
