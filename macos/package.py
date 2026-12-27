@@ -8,16 +8,23 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-name = "skydive-mcp-1.13.5-macos-" + platform.machine()
+name = "skydive-mcp-1.13.6-macos-" + platform.machine()
 with tempfile.TemporaryDirectory(dir=DIST) as temporary:
     stage = Path(temporary) / name
     for relative in ("README.md", "SECURITY.md", "RESIDENT.md", "THIRD-PARTY.txt", "LICENSE",
-                     "LICENSE.skydive-cli", "skydive_mcp.py", "macos/__init__.py", "macos/schema.py",
+                     "LICENSE.skydive-cli", "README.windows-upstream.md", "vendor/skydive-cli/LICENSE",
+                     "skydive_mcp.py", "macos/__init__.py", "macos/schema.py",
                      "macos/resident.py", "macos/wake.py", "skills/skydive/SKILL.md",
                      "dist/skydive-mcp", "dist/skydive", "dist/skydive-extras", "dist/skydive-target"):
         output = stage / relative
         output.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / relative, output)
+    artwork = stage / "docs/readme"
+    artwork.mkdir(parents=True)
+    for asset in (ROOT/"docs/readme").glob("*.svg"):
+        if asset.is_symlink():
+            raise ValueError("README graphics must be regular files")
+        shutil.copy2(asset, artwork / asset.name)
     app = "dist/SkydiveTest.app/Contents/"
     for relative in ("Info.plist", "MacOS/SkydiveTest", "_CodeSignature/CodeResources"):
         output = stage / app / relative

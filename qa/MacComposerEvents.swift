@@ -2,7 +2,7 @@
 // windowless child of this test binary. No native Skydive or global event tap.
 import AppKit
 
-private let lengths = [331, 362, 1024]
+private let lengths = [1, 16, 17, 331, 362, 1024]
 
 private func instruction(_ count: Int) -> String {
     let sample = "测试工作窗口与辅助功能接口信息传递🙂abc「xyz」"
@@ -14,11 +14,13 @@ private func instruction(_ count: Int) -> String {
 private func receive() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
-    var value = "", received = 0
+    var value = "", received = 0, events = 0
     _ = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
         if event.keyCode == 36 {
             guard received < lengths.count,
                   value.utf8.elementsEqual(instruction(lengths[received]).utf8) else { exit(3) }
+            if #available(macOS 27, *), events != 1 { exit(6) }
+            events = 0
             received += 1
             value = ""
             if received == lengths.count {
@@ -27,6 +29,7 @@ private func receive() {
                 }
             }
         } else if event.keyCode == 0 {
+            events += 1
             value += event.characters ?? ""
         }
         return nil
@@ -51,7 +54,7 @@ func checkComposerEvents() throws {
     for length in lengths {
         guard child.isRunning else { exit(1) }
         let text = instruction(length)
-        keyboard.typeText(text)
+        keyboard.typeDraft(text)
         var gate = ComposerGate(expected: text)
         // Simulate a replaced AX field which becomes ready after the old 200 ms cutoff.
         for index in 0..<8 {

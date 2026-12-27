@@ -218,7 +218,30 @@ class Job:
     def expired(self):
         return self.mode == "warmup" and not self.used and self.ready_at and time.monotonic()-self.ready_at >= 10
 
-    def live(self, receipt):
+    def sample_target(self, receipt):
+        # One fresh observation per tick. Only dispatch and terminal verification
+        # need the full expectations; polling only needs focus and progress labels.
+        if self.cancelled.is_set() or not receipt.get("request_matched"):
+            return False
+        query = dict(window_title=self.args["window_title"], target_pid=self.pid)
+        if self.args.get("progress_markers"):
+            query["progress_markers"] = self.args["progress_markers"]
+        try:
+            obs = self.m.target(query)
+        except self.m.BridgeError:
+            # An unavailable observation cannot authorize steering or fail the
+            # original task. A later tick will read the original ticket again.
+            return False
+        self.focus(obs)
+        if (obs.get("target_state") != "matched" or obs.get("target_pid") != self.pid
+                or obs.get("target_foreground") is not True):
+            return False
+        self.markers.update(obs.get("seen_markers", []))
+        if "target_foreground_ms" not in self.data:
+            receipt["target_foreground_ms"] = self.age()
+        return True
+
+    def live(self, receipt, target_ready=False):
         raw = self.details
         now = time.monotonic()
         if raw.get("epoch") and not self.epoch and raw.get("high") == raw.get("row"):
@@ -264,9 +287,7 @@ class Job:
         if self.invalid:
             receipt.update(steer_state="unconfirmed", next_action="inspect", verified=False, operation_ok=False)
         elif eligible and len(self.used) < 8 and not self.expired() and not receipt["finished"]:
-            obs = self.m.target(self.args)
-            receipt.update(steer_ready=obs.get("target_state") == "matched" and obs.get("target_pid") == self.pid,
-                           steer_state="merged" if self.used else "ready")
+            receipt.update(steer_ready=target_ready, steer_state="merged" if self.used else "ready")
         if self.expired() and not receipt["finished"] and not self.cancelled.is_set():
             self.cancel()
             receipt.update(warmup_expired=True, steer_ready=False)
@@ -301,21 +322,12 @@ class Job:
                     receipt.setdefault("matched_ms", self.age())
                 if receipt.get("reply_state") == "question" and not safe_question(receipt.get("reply_text")):
                     receipt["reply_text"] = None
-                self.live(receipt)
+                target_ready = self.sample_target(receipt)
+                self.live(receipt, target_ready)
                 if receipt.get("native_hint") and not receipt.get("finished"):
                     receipt["next_action"] = "inspect"
-                if not self.cancelled.is_set() and receipt.get("request_matched"):
-                    try:
-                        obs = self.m.target(dict(self.args, target_pid=self.pid))
-                        self.focus(obs)
-                        if obs.get("target_state") == "matched" and obs.get("target_pid") == self.pid:
-                            self.markers.update(obs.get("seen_markers", []))
-                            if obs.get("target_foreground") and "target_foreground_ms" not in self.data:
-                                receipt["target_foreground_ms"] = self.age()
-                    except self.m.BridgeError:
-                        pass
-                    if self.args.get("progress_markers"):
-                        receipt["seen_markers"] = sorted(self.markers)
+                if self.args.get("progress_markers"):
+                    receipt["seen_markers"] = sorted(self.markers)
                 if self.cancel_at and time.monotonic() - self.cancel_at >= 5 and not receipt.get("finished"):
                     return rejected("stop_unconfirmed", submitted=True)
                 if receipt.get("finished") or not receipt.get("ok") or receipt["state"] == "unconfirmed":
@@ -327,7 +339,11 @@ class Job:
                 self.publish(receipt)
                 if self.args.get("cancel") and not self.cancelled.is_set():
                     self.cancel()
-            time.sleep(0.36)
+            # Wake promptly on Stop. Avoid busy-spinning while confirming it.
+            if self.cancelled.is_set():
+                time.sleep(0.18)
+            else:
+                self.cancelled.wait(0.24)
 
     def run(self):
         m = self.m

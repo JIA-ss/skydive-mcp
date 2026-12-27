@@ -18,7 +18,7 @@ JOBS = Path.home() / "Library/Application Support/SkydiveMCP/jobs"
 sys.path.insert(0, str(DIST.parent))
 from macos.schema import TOOLS
 
-VERSION = "1.13.5"
+VERSION = "1.13.6"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TARGET = ("window_title", "target_pid", "expected_text", "expected_texts", "expected_control", "progress_markers")
 EXPECT = ("expected_text", "expected_texts", "expected_control")
@@ -291,6 +291,9 @@ def dispatch(name, args, pid, session=None):
         receipt = result(job_id, record, reply, session)
         if reply.get("return_posted") is True:
             receipt["return_posted"] = True
+            for metric in ("text_post_ms", "composer_wait_ms", "composer_busy_samples"):
+                if type(reply.get(metric)) is int and reply[metric] >= 0:
+                    receipt[metric] = reply[metric]
         if receipt["state"] in ("failed", "unconfirmed", "timeout"):
             receipt["ok"] = False
         return receipt

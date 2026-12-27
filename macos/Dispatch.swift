@@ -104,8 +104,8 @@ struct ComposerGate {
 
 #if !SKYDIVE_TESTS
 extension MCPRequest {
-    func sendOnce(_ text: String, ticket: Ticket, owner: pid_t, field: () -> E?,
-                  state: () -> String, submit: () -> Void) {
+    func sendOnce(_ text: String, ticket: Ticket, owner: pid_t, sample: () -> (String, E?),
+                  field: () -> E?, state: () -> String, submit: () -> Void) -> Int {
         var gate = ComposerGate(expected: text)
         func decline(_ reason: String) -> Never {
             finish(["id": ticket.id, "state": "draft_unsubmitted", "reason": reason,
@@ -129,12 +129,14 @@ extension MCPRequest {
         var storeUnavailable = false
         // A newly focused launcher can briefly connect before the first Return.
         // Allow that transition more time only with the exact, focused draft.
+        var checks = 0
         while ProcessInfo.processInfo.systemUptime - start < (gate.busySamples > 0 ? 8.0 : 2.5) {
-            usleep(gate.busySamples > 0 ? 140000 : 65000)
+            // Two quick reads for a responsive editor. Limit AX work during reconnect.
+            usleep(gate.busySamples > 0 ? 95000 : (checks < 3 ? 12000 : 65000))
+            checks += 1
             checkCancellation()
             storeUnavailable = false
-            let phase = state()
-            let input = field()
+            let (phase, input) = sample()
             var pid: pid_t = 0
             if let input {
                 guard AXUIElementGetPid(input, &pid) == .success, pid == owner else { decline("composer_changed") }
@@ -176,7 +178,7 @@ extension MCPRequest {
                 guard actual.utf8.elementsEqual(text.utf8) else { decline("draft_changed") }
                 checkCancellation()
                 submit()
-                return
+                return gate.busySamples
             }
         }
         decline(storeUnavailable ? "store_unavailable" : gate.reason)

@@ -26,7 +26,7 @@ with subprocess.Popen([options.launcher, "--stdio"], stdin=subprocess.PIPE, stdo
     def show(row):
         safe = ("state","ok","event","finished","progress_seq","reply_state","request_matched","verified",
                 "native_commands","native_results","next_action","quiet","click_count","input_exact","wall_ms",
-                "activation_blocked","focus_handoff","confirmed_stopped","submit_blocker","return_posted","dispatch_ms","matched_ms",
+                "activation_blocked","focus_handoff","confirmed_stopped","submit_blocker","text_post_ms","composer_wait_ms","composer_busy_samples","return_posted","dispatch_ms","matched_ms",
                 "first_command_after_creation_ms","first_input_ms","first_click_ms")
         print(json.dumps({key:row[key] for key in safe if key in row}), flush=True)
     try:

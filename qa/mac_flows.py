@@ -13,7 +13,7 @@ from goal_test import Client
 SAFE = ("state", "event", "ok", "verified", "finished", "progress_seq", "reply_state",
         "request_matched", "next_action", "steer_ready", "steer_state", "steer_revision", "question_pending",
         "dispatch_ms", "matched_ms", "first_command_after_creation_ms", "wall_ms", "return_posted",
-        "confirmed_stopped", "activation_blocked", "submit_blocker", "native_commands", "native_results",
+        "confirmed_stopped", "activation_blocked", "submit_blocker", "text_post_ms", "composer_wait_ms", "composer_busy_samples", "native_commands", "native_results",
         "click_count", "input_exact", "first_input_ms", "first_click_ms", "warmup_expired")
 
 

@@ -153,6 +153,16 @@ class Contract(unittest.TestCase):
             self.assertTrue((m.JOBS / response["job_id"]).exists())
             self.assertEqual(response["submit_blocker"], why if why != "private text" else "draft_not_confirmed")
 
+    def test_stage_metrics_require_an_actual_post(self):
+        metrics = dict(text_post_ms=23, composer_wait_ms=392, composer_busy_samples=0)
+        self.native.side_effect = [self.ready, self.target,
+                                   dict(self.submitted, **metrics, return_posted=True)]
+        first = self.tool("send", self.args)
+        self.assertEqual({key: first[key] for key in metrics}, metrics)
+        self.native.side_effect = [self.ready, self.target, dict(self.submitted, **metrics, return_posted=False)]
+        second = self.tool("send", self.args)
+        self.assertFalse(metrics.keys() & second.keys())
+
     def test_key_post_is_not_submission_proof(self):
         self.native.side_effect = [self.ready, self.target, dict(self.submitted, state="unconfirmed", return_posted=True)]
         receipt = self.tool("send", self.args)

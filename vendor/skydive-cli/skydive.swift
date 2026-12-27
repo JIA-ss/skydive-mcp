@@ -268,20 +268,33 @@ struct ComposerKeyboard {
       ev.postToPid(pid)
     }
   }
+  private func postText(_ part: [UInt16]) {
+    for down in [true, false] {
+      let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
+      event.flags = []
+      if down { event.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part) }
+      event.postToPid(pid)
+    }
+  }
+  #if SKYDIVE_MCP
+  // One scoped Unicode event pair, with no clipboard access. The caller must
+  // still read back the exact draft before posting a separate Return.
+  func typeDraft(_ text: String) {
+    if #available(macOS 27, *), text.utf16.count <= 1024 {
+      postText(Array(text.utf16))
+    } else {
+      typeText(text)
+    }
+  }
+  #endif
   func typeText(_ text: String) {
     let u = Array(text.utf16)
     var i = 0
     while i < u.count {
       var end = min(i + 16, u.count)
       if end < u.count && (0xD800...0xDBFF).contains(u[end - 1]) { end -= 1 }
-      let part = Array(u[i..<end])
+      postText(Array(u[i..<end]))
       i = end
-      for down in [true, false] {
-        let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
-        e.flags = []
-        if down { e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part) }
-        e.postToPid(pid)
-      }
       usleep(25000)
     }
   }
@@ -384,7 +397,7 @@ if dispatch {
   guard args.count == 2, validID(args[1]) else { fail("无效任务编号") }
 } else if command != "status" || args.count != 1 { fail("参数错误，请查看 --help") }
 
-func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = nil) throws -> Never {
+func poll(_ store: TaskDB, _ ticket: inout Ticket, timings: [String: Int] = [:], idle: ((Int64) -> Bool)? = nil) throws -> Never {
   #if SKYDIVE_MCP
   // poll() starts immediately after submitKey(). The lookup may take several seconds.
   let posted = mcpRequest == nil ? nil : clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -407,6 +420,7 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
       #if SKYDIVE_MCP
       if mcpRequest != nil || command == "result" {
         var snap = ticket.snapshot(store, row, mcpRequest != nil)
+        for (key, value) in timings { snap[key] = value }
         snap["matched_uptime_ns"] = matched
         if let posted {
           snap["return_posted"] = true
@@ -453,6 +467,13 @@ func poll(_ store: TaskDB, _ ticket: inout Ticket, idle: ((Int64) -> Bool)? = ni
       #endif
       finish(["id": ticket.id, "state":state, "warning":"没有可核对的返回值，请复查，不要自动重发。"], 2)
     }
+    #if SKYDIVE_MCP
+    // The first record usually arrives within a few seconds. Back off on cold starts.
+    if mcpRequest != nil && now - start < 4 {
+      usleep(90000)
+      continue
+    }
+    #endif
     usleep(320000)
   }
 }
@@ -531,15 +552,16 @@ func run() throws -> Never {
     return input
   }
 
-  func field() -> E? {
+  func field(in elements: [E]) -> E? {
     #if SKYDIVE_MCP
-    let inputs = nodes().filter(isComposer)
+    let inputs = elements.filter(isComposer)
     guard inputs.count < 2 else { return nil }
     return inputs.first ?? fieldAtLauncher()
     #else
-    return nodes().first(where: isComposer) ?? fieldAtLauncher()
+    return elements.first(where: isComposer) ?? fieldAtLauncher()
     #endif
   }
+  func field() -> E? { field(in: nodes()) }
 
   let keyboard = ComposerKeyboard(pid: apps[0].processIdentifier)
   let submitKey = keyboard.submitKey
@@ -553,8 +575,8 @@ func run() throws -> Never {
     submitKey()
   }
 
-  func state() -> String {
-    let ns = nodes()
+  func state() -> String { state(in: nodes()) }
+  func state(in ns: [E]) -> String {
     if ns.contains(where: { str($0, "Role") == "AXUnknown" && label($0) == "Working" }) {
       return "working"
     }
@@ -564,8 +586,9 @@ func run() throws -> Never {
     return enabled ? "active" : "idle"
   }
   if command == "status" {
-    let status = state()
-    let editor = field()
+    let view = nodes()
+    let status = state(in: view)
+    let editor = field(in: view)
     let draft = editor.map { !str($0, "Value").isEmpty } ?? false
     let show = menus().contains { str($0,"Title") == "Show Composer" && get($0,"Enabled") as? Bool == true }
     var report: [String: Any] = ["state":status,"composer":editor != nil,"accessibility":trusted,
@@ -588,7 +611,7 @@ func run() throws -> Never {
       guard let button = menus().first(where: { str($0, "Title") == "Stop Skydive" }),
             get(button, "Enabled") as? Bool == true else { return false }
       return press(button)
-    }, field: field, typeText: typeText, submit: submitKey)
+    }, field: field, typeText: keyboard.typeDraft, submit: submitKey)
   }
   mcpRequest?.checkTarget()
   #endif
@@ -657,6 +680,7 @@ func run() throws -> Never {
   }
   #endif
   try ticket.save(first: true)
+  var timings: [String: Int] = [:]
   #if SKYDIVE_MCP
   if let request = mcpRequest {
     // A failed receipt write must never strand an untraceable draft in the composer.
@@ -666,9 +690,18 @@ func run() throws -> Never {
     guard state() == "idle", let current = field(), CFEqual(e, current),
           get(current, "Value") as? String == "", get(current, "Focused") as? Bool == true
     else { finish(["state": "composer_changed"], 2) }
-    typeText(text)
-    request.sendOnce(text, ticket: ticket, owner: apps[0].processIdentifier,
-                     field: field, state: state, submit: submitKey)
+    let beforeWrite = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    keyboard.typeDraft(text)
+    let afterWrite = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    let busy = request.sendOnce(text, ticket: ticket, owner: apps[0].processIdentifier,
+                                sample: {
+                                  let view = nodes()
+                                  return (state(in: view), field(in: view))
+                                }, field: field, state: state, submit: submitKey)
+    let afterReturn = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    timings["text_post_ms"] = Int((afterWrite - beforeWrite) / 1_000_000)
+    timings["composer_wait_ms"] = Int((afterReturn - afterWrite) / 1_000_000)
+    timings["composer_busy_samples"] = busy
   } else {
     try submitLegacy(e, text)
   }
@@ -676,7 +709,7 @@ func run() throws -> Never {
   try submitLegacy(e, text)
   #endif
   do {
-    try poll(db, &ticket) { rowID in
+    try poll(db, &ticket, timings: timings) { rowID in
       state() == "idle" && (try? TaskDB().profile) == db.profile && (try? db.highWater()) == rowID
     }
   }

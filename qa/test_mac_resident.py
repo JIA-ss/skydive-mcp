@@ -102,6 +102,24 @@ class Resident(unittest.TestCase):
         self.assertNotIn("dispatch_ms", row)
         self.assertNotIn("matched_ms", row)
 
+    def test_one_focus_sample_for_steer_and_markers(self):
+        job = Job(self.conn, dict(self.args, session_mode="live", progress_markers=["Working"]))
+        job.observe_native(dict(state="pending", active=True, epoch=17, high=3, row=3))
+        def update():
+            row = dict(request_matched=True, finished=False)
+            job.live(row, job.sample_target(row))
+            return row
+        with patch.object(m, "target", side_effect=[m.BridgeError("timeout"),
+                dict(target_state="matched", target_pid=33, target_foreground=False, seen_markers=[1]),
+                dict(target_state="matched", target_pid=33, target_foreground=True, seen_markers=[1])]) as target:
+            self.assertFalse(update()["steer_ready"])
+            self.assertFalse(update()["steer_ready"])
+            self.assertFalse(job.markers)
+            self.assertTrue(update()["steer_ready"])
+            self.assertEqual(job.markers, {1})
+            self.assertEqual(target.call_count, 3)
+            self.assertEqual(set(target.call_args.args[0]), {"target_pid", "window_title", "progress_markers"})
+
     def test_chain_and_durable_receipts(self):
         steps = [dict(self.args, task_note="Review blue label"), dict(self.args, window_title="Second",
                                                                    target_pid=44, task_note="Next")]
