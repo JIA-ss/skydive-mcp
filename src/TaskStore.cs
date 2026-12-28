@@ -62,6 +62,42 @@ internal sealed class TaskStore : IDisposable {
                 throw new IOException("未识别的任务字段。");
         } catch { Dispose(); throw; }
     }
+    // Owned by exactly one watcher. Never share a transaction with another
+    // job or keep a WAL snapshot pinned while waiting for the next event.
+    internal sealed class Reader:IDisposable {
+        TaskStore store;
+        string path;
+        DateTime created;
+        long schema;
+#if SKYDIVE_FIXTURE
+        internal int Opens;
+#endif
+        internal TaskStore Begin(Ticket ticket){
+            var file=Locate();
+            if(ticket.Profile!=Ticket.Hash(Path.GetFullPath(file)))throw new IOException("profile_changed");
+            var birth=File.GetCreationTimeUtc(file);
+            if(store!=null){
+                if(file!=path||birth!=created||!Regular(file)||!Regular(file+"-shm")||!Regular(file+"-wal"))
+                    throw new IOException("store_changed");
+                store.Snapshot();
+                if(store.Scalar("PRAGMA schema_version")==schema)return store;
+                Dispose();
+            }
+            store=new TaskStore(file);
+            path=file;created=birth;
+            store.Snapshot();
+            schema=store.Scalar("PRAGMA schema_version");
+#if SKYDIVE_FIXTURE
+            Opens++;
+#endif
+            return store;
+        }
+        internal void End(){
+            store.Execute("ROLLBACK");
+            Check(sqlite3_busy_timeout(store.db,800));
+        }
+        public void Dispose(){if(store!=null)store.Dispose();store=null;}
+    }
     internal void CheckSessionSchema(){
         Scalar("SELECT count(*) FROM history_session WHERE singleton=1 AND confirmed=1 AND id IS NOT NULL AND writer_pid>0 AND number>0");
         IdleQueue();

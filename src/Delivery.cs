@@ -129,8 +129,106 @@ namespace SkydiveBridge {
             }catch(ApplicationException ex){return LiveSession.Rejected(ex.Message);}
         }
     }
+    internal bool HandoffReady(){
+        try{
+            lock(gate)using(var db=new TaskStore(TaskStore.Locate())){
+                db.Snapshot();
+                return true.Equals(Json.Get(record.Result,"verified"))&&true.Equals(Json.Get(record.Result,"finished"))&&
+                    ValidPrior(db,record.Ticket)&&db.IdleQueue();
+            }
+        }catch{return false;}
+    }
+    internal void WaitHandoff(Job next){
+        var timer=Stopwatch.StartNew();
+#if !GOAL_FIXTURE
+        var origin=job.OriginalTarget;
+        var stamp=Native.InputStamp();
+#endif
+        using(var reader=new TaskStore.Reader())for(;;){
+            if(next.Cancelled||Server.Closing)throw new ApplicationException("cancelled_before_send");
+            if(timer.ElapsedMilliseconds>=2500)throw new ApplicationException("handoff_not_ready");
+            bool ready;
+            try{
+                var t=record.Ticket;
+                var db=reader.Begin(t);
+                try{
+                    if(!ValidPrior(db,t))throw new ApplicationException("handoff_changed");
+                    ready=db.IdleQueue();
+                }finally{reader.End();}
+            }catch{throw new ApplicationException("handoff_changed");}
+#if !GOAL_FIXTURE
+            if(!stamp.HasValue||Native.InputStamp()!=stamp||!Native.ActiveDesktop()||
+               origin==null||!origin.ReadyToSend()||Native.GetForegroundWindow()!=origin.Handle||
+               !Native.NormalKeys()||Native.ProcessId()!=job.PanelPid)throw new ApplicationException("handoff_changed");
+            if(Native.Compatible(job.PanelPid)){
+                var panel=ViewState.Capture(PanelView.Get(job.PanelPid));
+                if(panel.Voice||panel.Error||!String.IsNullOrEmpty(panel.Value))throw new ApplicationException("handoff_changed");
+                ready=ready&&!panel.Busy;
+            }
+#endif
+            if(ready)return;
+            Thread.Sleep(70);
+        }
+    }
+    static bool ValidPrior(TaskStore db,Ticket t){
+        if(t==null||t.Row<=0||db.HighWater()!=t.Row)return false;
+        string text;
+        var row=t.Match(db.Read(t));
+        return row!=null&&!row.hidden&&row.state=="done"&&Activity.Notice(row.reason)==null&&t.Decode(row,out text)=="result";
+    }
+    long stopHigh,stopSession;
     internal bool Approve(int revision){
-        lock(gate)return live!=null&&Observing()&&live.Approve(revision);
+        if(revision==Job.HandoffCheck)return job.PreviousStep!=null&&job.PreviousStep.HandoffReady();
+        lock(gate){
+            if(revision!=Job.StopCheck)return live!=null&&Observing()&&live.Approve(revision);
+            if(stopHigh!=0||record.Ticket==null||true.Equals(record.Result["finished"])||
+                true.Equals(Json.Get(record.Result,"question_pending"))||record.Result.ContainsKey("question_confirming"))return false;
+            try{
+                using(var db=new TaskStore(TaskStore.Locate())){
+                    db.Snapshot();
+                    var t=record.Ticket;
+                    var row=t.Match(db.Read(t));
+                    long high=db.HighWater();
+                    string text;
+                    if(row==null||row.hidden||(row.state!="active"&&row.state!="running")||
+                       !String.IsNullOrEmpty(row.reason)||t.Decode(row,out text)!="pending"||!db.IdleQueue()||
+                       (live!=null?!live.Owns(db,high):high!=row.id))return false;
+                    if(live!=null)stopSession=db.Session(job.PanelPid);
+                    stopHigh=high;
+                    return true;
+                }
+            }catch{return false;}
+        }
+    }
+    // An idle or hidden panel alone does not identify the job it stopped.
+    internal void CheckStop(D result){
+        if(!true.Equals(Json.Get(result,"stop_attempted")))return;
+        result["confirmed_stopped"]=false;
+        if(!true.Equals(Json.Get(result,"stop_idle_observed"))||stopHigh==0)return;
+        var clock=Stopwatch.StartNew();
+        do{
+            try{
+                lock(gate)using(var db=new TaskStore(TaskStore.Locate())){
+                    db.Snapshot();
+                    var t=record.Ticket;
+                    var row=t.Match(db.Read(t));
+                    long current=live==null?0:db.Session(job.PanelPid);
+                    if(current!=0&&current!=stopSession)return;
+                    if(row==null||row.hidden||db.HighWater()!=stopHigh||!db.IdleQueue()||
+                       row.state=="user_takeover"||row.reason=="user_takeover")return;
+                    string reason=String.IsNullOrEmpty(row.reason)?row.state:row.reason;
+                    if((row.state=="done"||row.state==reason&&reason!="paused")&&
+                       (reason=="paused"||reason=="stopped"||reason=="cancelled"||reason=="canceled")){
+                        result["confirmed_stopped"]=true;
+                        result["stop_evidence"]="bound_"+reason+"_and_idle";
+                        if(job.Request.CancelTrial&&true.Equals(Json.Get(result,"cancelled")))result["ok"]=true;
+                        return;
+                    }
+                    if(row.state!="active"&&row.state!="running")return;
+                }
+            }catch{return;}
+            Thread.Sleep(60);
+        }while(clock.ElapsedMilliseconds<1200);
     }
     internal void ReportChange(int revision,string status){
         lock(gate){
@@ -166,9 +264,13 @@ namespace SkydiveBridge {
             }
         }catch{return false;}
     }
-    internal void Arm(Requested q,Func<string,bool> visible=null){
+    internal void Arm(Requested q,Func<string[],int[]> visible=null){
         try{
             using(var db=new TaskStore(TaskStore.Locate())){
+                if(job.PreviousStep!=null){
+                    db.Snapshot();
+                    if(!ValidPrior(db,job.PreviousStep.record.Ticket)||!db.IdleQueue())throw new ApplicationException("handoff_changed");
+                }
                 q.Tag=Guid.NewGuid().ToString("N").Substring(0,16).ToUpperInvariant();
                 if(q.Mode!=null){
                     if(q.Mode=="warmup")q.Continuation("x",1);
@@ -194,14 +296,16 @@ namespace SkydiveBridge {
         }catch(ApplicationException){throw;}catch{throw new ApplicationException("result_store_unavailable");}
         ThreadPool.QueueUserWorkItem(delegate{Watch(q.Markers,visible);});
     }
-    internal static void Refresh(Record data,bool activity=false,LiveSession session=null){
+    internal static void Refresh(Record data,bool activity=false,LiveSession session=null,TaskStore.Reader reader=null){
         if(data.Ticket==null)return;
         var t=data.Ticket; D d=data.Result;
         string prior=Json.Str(d,"reply_state");
         if(prior=="question"&&d.ContainsKey("reply_text")||prior=="result"||prior=="failed"||prior=="takeover"||prior=="not_submitted")return;
+        bool once=reader==null;
+        if(once)reader=new TaskStore.Reader();
         try{
-            using(var db=new TaskStore(TaskStore.Locate())){
-                if(session!=null)db.Snapshot();
+            var db=reader.Begin(t);
+            try{
                 var row=t.Match(db.Read(t)); string reply;
                 string state=t.Decode(row,out reply);
                 if(session!=null){
@@ -229,8 +333,9 @@ namespace SkydiveBridge {
                     if(activity)db.Activity(row,d);
                     if(session!=null)session.Observe(db,row);
                 }
-            }
-        }catch{d["store_error"]=true;d["retry_safe"]=false;if(session!=null)d["steer_ready"]=false;}
+            }finally{reader.End();}
+        }catch{reader.Dispose();d["store_error"]=true;d["retry_safe"]=false;if(session!=null)d["steer_ready"]=false;}
+        finally{if(once)reader.Dispose();}
     }
     static bool Terminal(D d){
         string state=Json.Str(d,"reply_state");
@@ -289,16 +394,13 @@ namespace SkydiveBridge {
     }
     // UI Automation can block. Keep optional target reads off the receipt watcher,
     // the cancellation channel and the elevated helper. Report only seen indices.
-    void ObserveMarkers(string[] markers,Func<string,bool> visible){
+    void ObserveMarkers(string[] markers,Func<string[],int[]> visible){
         var seen=new List<int>();
         try{
             while(seen.Count<markers.Length){
                 int before=seen.Count;
-                for(int i=0;i<markers.Length;i++){
-                    if(seen.Contains(i+1))continue;
-                    lock(gate)if(!Observing())return;
-                    if(visible(markers[i]))seen.Add(i+1);
-                }
+                lock(gate)if(!Observing())return;
+                foreach(int index in visible(markers))if(!seen.Contains(index))seen.Add(index);
                 if(before!=seen.Count)lock(gate){
                     if(!Observing())return;
                     record.Result["seen_markers"]=seen.ToArray();
@@ -315,16 +417,20 @@ namespace SkydiveBridge {
         string reason=true.Equals(Json.Get(d,"quiet"))?"quiet":Json.Str(d,"activity_hint");
         if(alerts.Add(reason))Resident.Alert(job.Token,reason=="quiet"?"quiet":"notice");
     }
-    void Watch(string[] markers,Func<string,bool> visible){
+    void Watch(string[] markers,Func<string[],int[]> visible){
         bool waiting=false;
         try{
             bool observing=false;
+            using(var reader=new TaskStore.Reader())
             using(var watcher=ObserveWrites())for(;;){
                 lock(gate){
                     var d=record.Result;
                     if(true.Equals(d["finished"]))return;
                     string last=Json.Str(d,"reply_state");
-                    Refresh(record,true,live);
+                    Refresh(record,true,live,reader);
+#if SKYDIVE_FIXTURE
+                    d["fixture_reader_opens"]=reader.Opens;
+#endif
                     string phase=Json.Str(d,"reply_state");
                     if(true.Equals(Json.Get(d,"request_matched")))job.NativeState=phase;
                     if(live!=null&&phase=="pending")live.CheckDeadline();
@@ -414,11 +520,12 @@ namespace SkydiveBridge {
     // during this grace period, and never let a title upgrade UI verification.
     void CheckLateReply(){
         try{
+            using(var reader=new TaskStore.Reader())
             for(int n=0;n<60&&!Server.Closing;n++){
                 Thread.Sleep(500);
                 lock(gate){
                     D d=record.Result;
-                    Refresh(record);
+                    Refresh(record,reader:reader);
                     if(!Terminal(d))continue;
                     d["reply_ms"]=job.Age.ElapsedMilliseconds;
                     string kind=Kind(d);Describe(d);UpdateProgress(d,job.Age.ElapsedMilliseconds);Persist();
@@ -462,6 +569,7 @@ namespace SkydiveBridge {
     }
     internal static D Recover(string id,int ms,bool timeline=false){
         var clock=Stopwatch.StartNew();
+        using(var reader=new TaskStore.Reader())
         do{
             Record data;
             try{
@@ -471,7 +579,7 @@ namespace SkydiveBridge {
             catch(ApplicationException){throw;}
             catch{return new D{{"ok",false},{"state","job_unavailable"},{"retry_safe",false}};}
             var d=data.Result;
-            if(Json.Str(d,"reply_state")!="not_submitted")Refresh(data);
+            if(Json.Str(d,"reply_state")!="not_submitted")Refresh(data,reader:reader);
             string phase=Json.Str(d,"reply_state");
             bool watching=data.Ticket!=null && (phase=="pending" || phase=="unconfirmed") &&
                 (!true.Equals(Json.Get(d,"finished"))||Json.Str(d,"state")=="idle_unverified");

@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.13.9"
+    assert init["serverInfo"]["version"] == "1.14.0"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -161,6 +161,8 @@ def exercise(p, db, tmp):
     seen_again = c.tool(109)
     assert seen_again["seen_markers"] == [2, 1] and "phase-" not in str([seen_again, c.progress])
     assert seen_again["next_action"] == "wait_for_event" and not seen_again["finished"]
+    assert seen_again["fixture_reader_opens"]==1
+    print("PASS one read connection across multiple WAL updates and marker checks")
     print("PASS optional markers in observation order, no leaked text or premature completion")
     c.call(120, "result", job_id=first["id"], after_progress=seen_again["progress_seq"], wait_ms=30000)
     quiet = c.tool(120, timeout=20)
@@ -248,12 +250,34 @@ def exercise(p, db, tmp):
     print("PASS takeover and failure interrupt default waits")
 
     time.sleep(.6)
+    db.execute("CREATE TABLE pending(sequence INTEGER)")
     c.call(12, "send", instruction="cancellable", **base)
     task = submitted(6)
     publish(6, task, "running")
-    c.call(13, "stop")
-    assert c.tool(13)["state"] == "cancellation_requested"
+    (tmp/"stall.flag").touch()
+    c.call(701, "status")
+    deadline = time.monotonic()+4
+    while not (tmp/"reading.flag").exists() and time.monotonic()<deadline:
+        time.sleep(.005)
+    assert (tmp/"reading.flag").exists()
+    try:
+        started=time.monotonic()
+        c.call(13, "stop")
+        ack=c.tool(13,timeout=1.5)
+        ack_ms=round((time.monotonic()-started)*1000,1)
+        assert ack["state"] == "cancellation_requested" and not ack["confirmed_stopped"]
+        assert not (tmp/"released.flag").exists()
+        print("PASS stop acknowledged before stalled status returns",ack_ms,"ms")
+    finally:
+        (tmp/"stall.flag").unlink()
+    assert not c.tool(701)["can_request"]
+    deadline=time.monotonic()+4
+    while not (tmp/"stopped.flag").exists() and time.monotonic()<deadline:
+        time.sleep(.005)
+    assert (tmp/"stopped.flag").exists()
+    publish(6,task,"done","",reason="paused")
     result = c.tool(12)
+    assert result["stop_evidence"]=="bound_paused_and_idle"
     assert result["state"] == "cancelled" and result["confirmed_stopped"] and not result["retry_safe"]
     c.call(14, "inbox")
     items = c.tool(14)["jobs"]
@@ -291,7 +315,7 @@ def exercise(p, db, tmp):
     db.executescript("CREATE TABLE history_items(kind TEXT,created REAL,record BLOB);"
                      "CREATE TABLE history_session(singleton INTEGER, number INTEGER, confirmed INTEGER,id TEXT,writer_pid INTEGER);"
                      "INSERT INTO history_session VALUES(1,222,1,'fixture',1);"
-                     "CREATE TABLE pending(sequence INTEGER);")
+                     "DELETE FROM pending;")
     def link(i, task):
         activity("user_text", [i], raw=json.dumps(dict(task_ids=[i], text=task["prompt"])).encode())
         db.commit()
@@ -392,7 +416,12 @@ def exercise(p, db, tmp):
     print("PASS changed session cannot be steered or verified by an unrelated result")
 
     idle = start(10, 12, "warmup")
-    expired = watch(idle, lambda x: x["finished"], timeout=15)
+    until=time.monotonic()+14
+    while time.monotonic()<until and (tmp/"stopped.flag").read_text()!=idle["id"]:
+        time.sleep(.02)
+    assert (tmp/"stopped.flag").read_text()==idle["id"]
+    publish(12,idle,"done",reason="paused")
+    expired = watch(idle, lambda x: x["finished"], timeout=5)
     assert expired["warmup_expired"] and not expired["verified"] and expired["confirmed_stopped"]
     assert not expired["steer_ready"] and not steer(idle)["steer_accepted"]
     assert len(changes.read_bytes().splitlines()) == 3 and len(log.read_bytes().splitlines()) == 10
@@ -477,9 +506,18 @@ def exercise(p, db, tmp):
         assert item["prompt"].startswith("仅操作窗口「"+["Fixture","Second"][index]+"」")
         publish(18+index,item,"active")
         time.sleep(.35)
+        if index==0:
+            db.execute("INSERT INTO pending VALUES(1)")
         publish(18+index,item,"done","OK verified")
+        if index==0:
+            time.sleep(.65)
+            assert len(log.read_bytes().splitlines())==15
+            db.execute("DELETE FROM pending")
+            db.commit()
     result=c.tool(213)
     assert result["verified"] and len(result["steps"])==2
+    assert result["steps"][1]["handoff_wait_ms"]>0
+    print("PASS bound window handoff waits for the native queue")
     c.call(214,"chain",steps=steps)
     item=submitted(17)
     publish(20,item,"done","OK stopped","user_takeover")
@@ -561,6 +599,69 @@ def exercise(p, db, tmp):
     assert not any(k in closed for k in ("question_id","question_confirming","question_pending"))
     assert closed["steer_revision"]==0 and len(changes.read_bytes().splitlines())==4
     print("PASS short-lived ASK relayed once at close without a steer token")
+
+    c.call(710,"send",instruction="draft_changed",**origin)
+    draft=c.tool(710)
+    assert draft["reply_state"]=="not_submitted" and draft["submit_blocker"]=="draft_changed"
+    assert draft["draft_possible"] and not draft["submitted"] and not draft["retry_safe"]
+    assert not draft["stop_attempted"] and len(log.read_bytes().splitlines())==27
+    c.call(711,"result",job_id=draft["job_id"])
+    assert c.tool(711)["reply_state"]=="not_submitted"
+    print("PASS unposted draft survives receipt recovery without stop or retry")
+
+    c.call(712,"chain",steps=steps)
+    item=submitted(28)
+    publish(31,item,"active")
+    time.sleep(.35)
+    db.execute("INSERT INTO pending VALUES(2)")
+    publish(31,item,"done","OK verified")
+    time.sleep(.50)
+    db.execute("DELETE FROM pending")
+    publish(32,dict(prompt="unrelated",tag="other"),"done","OK unrelated")
+    blocked=c.tool(712)
+    assert blocked["state"]=="chain_stopped" and blocked["steps"][-1]["state"]=="handoff_changed",blocked
+    assert len(log.read_bytes().splitlines())==28
+    print("PASS unrelated newer job prevents delayed handoff")
+
+    c.call(713,"send",instruction="cancellable",wait_ms=0,**origin)
+    stale=submitted(29)
+    publish(33,stale,"active")
+    publish(34,dict(prompt="other",tag="other"),"active")
+    assert c.tool(713)["job_id"]==stale["id"]
+    c.call(714,"stop")
+    assert c.tool(714)["state"]=="cancellation_requested"
+    stopped=watch(stale,lambda x:x["finished"])
+    assert not stopped["confirmed_stopped"] and (tmp/"stopped.flag").read_text()!=stale["id"]
+    print("PASS changed task cannot receive Stop or supply stop evidence")
+
+    c.call(715,"send",instruction="cancellable",wait_ms=0,**origin)
+    no_proof=submitted(30)
+    publish(35,no_proof,"active")
+    assert c.tool(715)["job_id"]==no_proof["id"]
+    ready=watch(no_proof,lambda x:x.get("request_matched"))
+    assert ready["fixture_reader_opens"]==1
+    db.execute("CREATE TABLE another_table(x INTEGER)")
+    publish(35,no_proof,"active","正在查找 label")
+    fresh=watch(no_proof,lambda x:x.get("activity_hint")=="search")
+    assert fresh["fixture_reader_opens"]==2
+    print("PASS reader reopens with a fresh snapshot on schema change")
+    c.call(716,"stop")
+    assert c.tool(716)["state"]=="cancellation_requested"
+    idle_only=watch(no_proof,lambda x:x["finished"])
+    assert idle_only["stop_idle_observed"] and not idle_only["confirmed_stopped"]
+    assert "stop_evidence" not in idle_only and not idle_only["verified"]
+    print("PASS idle panel without a matching terminal stop remains unconfirmed")
+
+    c.call(717,"chain",steps=steps)
+    item=submitted(31)
+    publish(36,item,"active")
+    time.sleep(.35)
+    db.execute("INSERT INTO pending VALUES(3)")
+    publish(36,item,"done","OK verified")
+    expired=c.tool(717,timeout=8)
+    assert expired["state"]=="chain_stopped" and expired["steps"][-1]["state"]=="handoff_not_ready"
+    assert len(log.read_bytes().splitlines())==31
+    print("PASS handoff timeout never replays or dispatches the next step")
 
 
 def run():

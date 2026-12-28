@@ -17,6 +17,14 @@ namespace SkydiveBridge {
     // Shared by the read-only status endpoint and the single-call execution path.
     internal static D Inspect(bool busy,TurnScope scope,string title,out Target target){
        target=null;
+#if GOAL_FIXTURE
+       if(File.Exists("stall.flag")){
+           File.WriteAllText("reading.flag","");
+           System.Threading.SpinWait.SpinUntil(()=>!File.Exists("stall.flag"),5000);
+           File.WriteAllText("released.flag","");
+           return new D{{"ok",true},{"can_request",false},{"busy",busy}};
+       }
+#endif
        var reply=Runner.Status(busy);
        reply["bridge_version"]=Resident.Version;
        var stamp=Native.InputStamp();

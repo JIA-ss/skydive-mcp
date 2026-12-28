@@ -20,7 +20,7 @@ namespace SkydiveBridge {
         var ep=new GoalFixture(job,q);
         job.PanelPid=1;
         job.SteerTargetReady=()=>!File.Exists("background.flag");
-        job.Events.Arm(q,text=>File.Exists("visible.txt")&&File.ReadAllText("visible.txt")==text);
+        job.Events.Arm(q,texts=>Target.MatchingIndices(texts,File.Exists("visible.txt")?File.ReadAllLines("visible.txt"):new string[0]));
         return Workflow.Execute(job,q,ep,()=>true,()=>job.Submitted&&q.Expected=="Marker");
     }
     public string Prepare(){
@@ -31,7 +31,10 @@ namespace SkydiveBridge {
         return null;
     }
     public string Stage(string text){prompt=text;return null;}
-    public void Submit(){
+    public void Submit(System.Action posting){
+        if(goal.Action=="draft_changed")throw new ApplicationException("draft_changed");
+        if(job.CheckHandoff&&!job.Confirm(Job.HandoffCheck))throw new ApplicationException("handoff_changed");
+        posting();
         var message=new{prompt=prompt,tag=goal.Tag,id=job.Token};
         File.AppendAllText("submissions.jsonl",Json.Make(message)+"\n",new UTF8Encoding(false));
     }
@@ -52,7 +55,10 @@ namespace SkydiveBridge {
         // Pause for several seconds, then resume. An early marker alone is insufficient.
         return ticks==1||ticks==22?"working":"idle";
     }
-    public bool TryStop(){stopped=true;return true;}
+    public bool TryStop(){
+        if(!job.Confirm(Job.StopCheck))return false;
+        stopped=true;File.WriteAllText("stopped.flag",job.Token);return true;
+    }
     public bool ClearOwnDraft(){return true;}
  }
 }

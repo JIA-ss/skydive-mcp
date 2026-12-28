@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.13.9.0")]
-[assembly:AssemblyFileVersion("1.13.9.0")]
+[assembly:AssemblyVersion("1.14.0.0")]
+[assembly:AssemblyFileVersion("1.14.0.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -131,7 +131,7 @@ namespace SkydiveBridge {
     // forwarding a matched state, the panel worker's activity check.
     internal void WaitForChange(string phase,int milliseconds,System.Threading.Tasks.Task completed=null){
        lock(signal){
-          if(nativeState==phase&&(cancelled||pending==null&&GetApproval==0)&&(completed==null?!cancelled:!completed.IsCompleted))
+          if(nativeState==phase&&GetApproval==0&&(cancelled||pending==null)&&(completed==null?!cancelled:!completed.IsCompleted))
              Monitor.Wait(signal,milliseconds);
        }
     }
@@ -149,7 +149,7 @@ namespace SkydiveBridge {
     internal Target Pinned=null;
     internal string Relation,PreviousId;
     internal int PanelPid;
-    internal bool SteeringOpen;
+    internal bool SteeringOpen,CheckHandoff;
     internal Func<bool> SteerTargetReady;
     internal Requested Goal;
     Change pending;
@@ -158,20 +158,24 @@ namespace SkydiveBridge {
     internal int GetApproval;
     internal void PostChange(Change change){Interlocked.Exchange(ref pending,change);Wake();}
     internal Change TakeChange(){return Interlocked.Exchange(ref pending,null);}
+    // The panel can only ask the ordinary-privilege parent to check a bound
+    // receipt. Positive steering revisions occupy 1 through MaxChanges.
+    internal const int StopCheck=9;
+    internal const int HandoffCheck=10;
     internal bool Confirm(int number){
         if(Events!=null)return Events.Approve(number);
         if(PanelMessage==null)return false;
         Verdict=0;
         PanelMessage("?"+number);
         var clock=Stopwatch.StartNew();
-        lock(signal)while(!Cancelled&&Verdict==0&&clock.ElapsedMilliseconds<600)Monitor.Wait(signal,25);
-        return !Cancelled&&Verdict==number&&clock.ElapsedMilliseconds<650;
+        lock(signal)while((!Cancelled||number==StopCheck)&&Verdict==0&&clock.ElapsedMilliseconds<600)Monitor.Wait(signal,25);
+        return (!Cancelled||number==StopCheck)&&Verdict==number&&clock.ElapsedMilliseconds<650;
     }
     internal void Outcome(int revision,string status){
         if(Events!=null)Events.ReportChange(revision,status);
         else if(PanelMessage!=null)PanelMessage("@"+revision+status);
     }
-    internal Delivery Events;
+    internal Delivery Events,PreviousStep;
     internal object Id;
     internal TurnScope Scope;
     internal string Token=Guid.NewGuid().ToString("N");
@@ -232,6 +236,7 @@ namespace SkydiveBridge {
 #endif
         }catch(ApplicationException ex){result=j.Reply(ex.Message);}
         catch(Exception ex){result=j.Reply("bridge_error");result["error_type"]=ex.GetType().Name;}
+        if(j.Events!=null)j.Events.CheckStop(result);
         if(j.Cancelled&&j.Scope!=null){
            var ended=TaskHelper.End(j.Scope);
            result["task_helper_active"]=false;result["helper_exited"]=ended;
@@ -241,7 +246,7 @@ namespace SkydiveBridge {
         // released desktop slot. Early questions can still interrupt the wait.
         lock(sync){
             try{if(j.Events!=null)j.Events.Finish(result);}
-            finally{if(active==j)active=null;}
+            finally{if(active==j)Volatile.Write(ref active,null);}
         }
         if(j.Events==null)Returned(j.Id,result);
     }
@@ -261,6 +266,21 @@ namespace SkydiveBridge {
             try{Returned(id,read());}
             catch(ApplicationException ex){Fail(id,-32602,ex.Message);}
             catch{Fail(id,-32603,"Receipt unavailable. Do not resubmit.");}
+        });
+    }
+    // No UIA or database query should hold the stdio reader or the desktop slot.
+    // Bound outstanding reads separately from long result waits.
+    static readonly Semaphore readSlots=new Semaphore(6,6);
+    static int reads;
+    static long generation;
+    static void ReadLater(object id,Func<D> read){
+        if(!readSlots.WaitOne(0)){Returned(id,LiveSession.Rejected("reader_busy"));return;}
+        Interlocked.Increment(ref reads);
+        ThreadPool.QueueUserWorkItem(delegate{
+            try{Returned(id,read());}
+            catch(ApplicationException ex){Returned(id,LiveSession.Rejected(ex.Message));}
+            catch{Returned(id,LiveSession.Rejected("native_view_unavailable"));}
+            finally{readSlots.Release();Interlocked.Decrement(ref reads);}
         });
     }
     static void Dispatch(D req){
@@ -322,7 +342,7 @@ namespace SkydiveBridge {
             wait=Json.Number(args,"wait_ms",tool=="skydive_send"?Timeout.Infinite:0,0,45000);
             if(tool=="skydive_send"&&args.ContainsKey("session_mode")&&!args.ContainsKey("wait_ms"))wait=0;
             if(tool=="skydive_notes"){
-                if(args.Count==1&&args.ContainsKey("job_id"))Returned(id,Sessions.Notes(Json.Str(args,"job_id")));
+                if(args.Count==1&&args.ContainsKey("job_id"))ReadLater(id,()=>Sessions.Notes(Json.Str(args,"job_id")));
                 else lock(sync)Returned(id,active==null?Sessions.VisibleNote(args):LiveSession.Rejected("busy"));
                 return;
             }
@@ -340,9 +360,9 @@ namespace SkydiveBridge {
                     (current.Scope==null?bound!=null:bound==null||bound.Key!=current.Scope.Key)){
                     Returned(id,LiveSession.Rejected("no_live_session"));return;
                 }
-                Returned(id,current.Events.Steer(args));return;
+                ReadLater(id,()=>current.Events.Steer(args));return;
             }
-            if(tool=="skydive_inbox"){Returned(id,Inbox.List(Json.Number(args,"limit",10,1,50)));return;}
+            if(tool=="skydive_inbox"){int limit=Json.Number(args,"limit",10,1,50);ReadLater(id,()=>Inbox.List(limit));return;}
             if(tool=="skydive_result"){
                 bool timeline=Runner.Bool(args,"include_timeline");
                 int after=Json.Number(args,"after_progress",-1,0,Int32.MaxValue);
@@ -357,38 +377,58 @@ namespace SkydiveBridge {
                     }catch(ApplicationException ex){return new D{{"ok",false},{"state",ex.Message},{"retry_safe",false}};}
                 };
                 // A snapshot must be flushed even if the client closes stdin after the request.
-                if(wait==0)Returned(id,query());else ReplyLater(id,query);
+                if(wait==0)ReadLater(id,query);else ReplyLater(id,query);
                 return;
             }
         }catch(ApplicationException ex){Fail(id,-32602,ex.Message);return;}
         TurnScope scope=SessionPanel?TurnScope.Connection:TaskUac?TurnScope.Parse(p):null;
+        // Cancellation does not wait for helper maintenance or a receipt flush.
+        if(tool=="skydive_stop"){
+            var running=Volatile.Read(ref active);
+            if(running!=null&&(running.Scope==null?scope==null:scope!=null&&scope.Key==running.Scope.Key)){
+                running.Cancelled=true;
+                Returned(id,new D{{"ok",true},{"state","cancellation_requested"},{"helper_exited",false},{"confirmed_stopped",false}});
+                return;
+            }
+        }
         if(scope!=null)TaskHelper.Advance(scope);
         lock(sync){
           if(tool=="skydive_status"){
-             Target checkedTarget;
-             var reply=QuickRun.Inspect(active!=null,scope,args.ContainsKey("window_title")?Json.Str(args,"window_title"):null,out checkedTarget);
-             if(active==null&&!args.ContainsKey("window_title"))
-                preflight=true.Equals(Json.Get(reply,"can_request"))?new ForegroundOrigin():null;
-             Returned(id,reply);return;
+             bool busy=active!=null,plain=!args.ContainsKey("window_title");
+             long epoch=generation;
+             ReadLater(id,delegate{
+                 Target checkedTarget;
+                 var reply=QuickRun.Inspect(busy,scope,plain?null:Json.Str(args,"window_title"),out checkedTarget);
+                 var origin=plain&&!busy&&true.Equals(Json.Get(reply,"can_request"))?new ForegroundOrigin():null;
+                 lock(sync){
+                    if(epoch!=generation||active!=null){reply["can_request"]=false;reply["ready"]=false;}
+                    else if(plain&&!busy)preflight=origin;
+                 }
+                 return reply;
+             });
+             return;
           }
           if(tool=="skydive_stop"||tool=="skydive_end_task"){
-             preflight=null;
+             preflight=null;generation++;
              bool matches=active!=null&&(active.Scope==null?scope==null:scope!=null&&scope.Key==active.Scope.Key);
              if(matches&&tool=="skydive_end_task"){
                 Returned(id,new D{{"ok",false},{"state","busy"},{"submitted",active.Submitted}});return;
              }
-             if(matches)active.Cancelled=true;
-             if(!matches&&active==null)Sessions.Forget();
+             if(active==null)Sessions.Forget();
              bool wasActive=TaskHelper.Active(scope);
-             bool closed=matches?false:TaskHelper.End(scope);
-             string state=matches?"cancellation_requested":!closed?"helper_exit_unconfirmed":wasActive?"task_ended":"idle";
-             Returned(id,new D{{"ok",matches||closed},{"state",state},{"helper_exited",closed},{"confirmed_stopped",false}});return;
+             bool closed=TaskHelper.End(scope);
+             string state=!closed?"helper_exit_unconfirmed":wasActive?"task_ended":"idle";
+             Returned(id,new D{{"ok",closed},{"state",state},{"helper_exited",closed},{"confirmed_stopped",false}});return;
           }
-          if(tool=="skydive_verify"||tool=="skydive_annotate"||tool=="skydive_preferences"){
+          if(tool=="skydive_verify"||tool=="skydive_preferences"&&args.Count==0){
+              ReadLater(id,()=>tool=="skydive_verify"?Sessions.Verify(args):Preferences.Call(args));
+              return;
+          }
+          if(tool=="skydive_annotate"||tool=="skydive_preferences"){
               try{
-                 if(active!=null&&tool!="skydive_verify"&&!(tool=="skydive_preferences"&&args.Count==0))
+                 if(active!=null)
                      throw new ApplicationException("busy");
-                 var result=tool=="skydive_verify"?Sessions.Verify(args):tool=="skydive_annotate"?Annotations.Call(args):Preferences.Call(args);
+                 var result=tool=="skydive_annotate"?Annotations.Call(args):Preferences.Call(args);
                  Returned(id,result);
               }catch(ApplicationException ex){Returned(id,LiveSession.Rejected(ex.Message));}
               catch{Returned(id,LiveSession.Rejected("native_view_unavailable"));}
@@ -397,7 +437,8 @@ namespace SkydiveBridge {
           if(active!=null){Returned(id,new D{{"ok",false},{"state","busy"},{"submitted",false}});return;}
           Job j=new Job{Id=id,Scope=scope};
           try{Sessions.Resolve(j,args);}catch(ApplicationException ex){Returned(id,LiveSession.Rejected(ex.Message));return;}
-          if(tool=="skydive_send"||tool=="skydive_run"||Runner.Bool(args,"background"))j.Events=new Delivery(j);
+          if(tool=="skydive_self_test"&&!Runner.Bool(args,"background"))wait=Timeout.Infinite;
+          if(tool!="skydive_chain")j.Events=new Delivery(j);
           if(tool=="skydive_send"&&Runner.Bool(args,"wake_t3")){
              if(args.ContainsKey("wake_ticket")){
                  if(!Wake.Attach(Json.Str(args,"wake_ticket"),j.Token)){
@@ -411,12 +452,12 @@ namespace SkydiveBridge {
              j.Events.WakeArmed();
           }
           if(preflight!=null&&preflight.Valid())j.Origin=preflight;
-          preflight=null;
+          preflight=null;generation++;
           Sessions.Forget();
           Annotations.Clear();
           j.Worker=new Thread(new ThreadStart(delegate{Work(j,tool,args);}));
           j.Worker.IsBackground=true;j.Worker.SetApartmentState(ApartmentState.STA);
-          active=j;j.Worker.Start();
+          Volatile.Write(ref active,j);j.Worker.Start();
           if(j.Events!=null)ReplyLater(id,delegate{
               return j.Events.Wait(tool=="skydive_run"?Timeout.Infinite:wait,Reporter(p));
           });
@@ -454,6 +495,8 @@ namespace SkydiveBridge {
           try{r=Json.Parse(line);}catch{Fail(null,-32700,"Parse error");continue;}
           try{Dispatch(r);}catch(Exception){Fail(Json.Get(r,"id"),-32603,"Server error");}
         }
+        // Flush one-shot snapshot clients on EOF, even when stdout is piped.
+        if(active==null)SpinWait.SpinUntil(()=>Volatile.Read(ref reads)==0,2500);
         Closing=true;
         Job finishing;
         lock(sync){finishing=active;if(active!=null)active.Cancelled=true;}

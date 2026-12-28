@@ -48,9 +48,10 @@ namespace SkydiveBridge {
         var gi=new GInfo();gi.size=Marshal.SizeOf(gi);
         if(!GetGUIThreadInfo(0,ref gi))return IntPtr.Zero; return gi.focus;
     }
-    internal static void Send(int pid,IntPtr hwnd,IntPtr focus,KeyInput[] seq){
+    internal static void Send(int pid,IntPtr hwnd,IntPtr focus,KeyInput[] seq,Action posting=null){
         if(!Compatible(pid)||!IsSkydive(pid)||!NormalKeys()||GetForegroundWindow()!=hwnd||Pid(hwnd)!=pid||Focus()!=focus||Pid(focus)!=pid||Class(focus)!="InputSiteWindowClass")
             throw new ApplicationException("focus_changed");
+        if(posting!=null)posting();
         if(SendInput((uint)seq.Length,seq,40)!=(uint)seq.Length)throw new ApplicationException("input_not_confirmed");
     }
     internal static string BinName(int pid){string path;Package(pid,out path);return Path.GetFileName(path);}
@@ -94,9 +95,9 @@ namespace SkydiveBridge {
        foreach(char c in text){k.Add(new Native.KeyInput(c,true,false));k.Add(new Native.KeyInput(c,true,true));}
        Native.Send(pid,root,focus,k.ToArray());
     }
-    internal void Key(int key){
+    internal void Key(int key,Action posting=null){
        if((key!=13&&key!=27)||!IsFocused||!Native.IsSkydive(pid))throw new ApplicationException("key_guard");
-       Native.Send(pid,root,focus,new[]{new Native.KeyInput(key,false,false),new Native.KeyInput(key,false,true)});
+       Native.Send(pid,root,focus,new[]{new Native.KeyInput(key,false,false),new Native.KeyInput(key,false,true)},posting);
     }
  }
 }

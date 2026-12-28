@@ -58,17 +58,15 @@ Use `next_action` to decide what to do next:
 | `stop` | Stop and let the user take over. |
 | `done` | The window check passed. |
 
-`skydive_stop` only requests cancellation of a task started on the current connection. Keep checking the original task until you see `confirmed_stopped=true`. To stop immediately, click **Stop** in Skydive.
+`skydive_stop` requests cancellation on the current connection. Status, verification, steering and preference reads can stall without blocking the stop request. Follow the job until it finishes. Only `confirmed_stopped=true` confirms a stop. If uncertain, check the native **Stop** control.
 
-On macOS, `skydive_stop` is accepted immediately even if a status, verify, steer or preferences call is stuck.
-
-### Timing fields on macOS
+### Timing fields
 
 Times are in milliseconds from when the bridge created the task. A field is left out if it wasn't observed.
 
 | Field | Meaning |
 | --- | --- |
-| `dispatch_ms` | Return was pressed to submit the task. |
+| `dispatch_ms` | The bridge invoked the submit button or pressed Return. |
 | `matched_ms` | The native task record was first found. |
 | `first_input_ms`, `first_click_ms` | First input and click in the self-test window. |
 | `wall_ms` | The task finished. |

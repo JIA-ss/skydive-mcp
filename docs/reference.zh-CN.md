@@ -58,17 +58,15 @@
 | `stop` | 停止操作，由用户接管。 |
 | `done` | 窗口核验已通过。 |
 
-`skydive_stop` 只请求停止当前连接派发的任务。继续查询原任务，直到出现 `confirmed_stopped=true`。需要立刻中止时，直接点击 Skydive 的 **Stop**。
+`skydive_stop` 请求取消当前连接的任务。状态查询、核验、补充和读取设置卡住时，仍可受理停止请求。跟进原任务到结束，仅在 `confirmed_stopped=true` 时确认已停止。若无法确认，请查看原生 **Stop** 按钮。
 
-在 macOS 上，状态、核验、补充或设置读取卡住时，仍会立即受理 `skydive_stop`。
-
-### macOS 耗时字段
+### 耗时字段
 
 单位为毫秒，从桥接创建任务时算起。没有观测到的字段会省略。
 
 | 字段 | 含义 |
 | --- | --- |
-| `dispatch_ms` | 按下回车提交任务。 |
+| `dispatch_ms` | 桥接调用提交按钮或按下回车。 |
 | `matched_ms` | 首次找到原生任务记录。 |
 | `first_input_ms`、`first_click_ms` | 自测窗口的首次输入和首次点击。 |
 | `wall_ms` | 任务结束。 |

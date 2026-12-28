@@ -13,7 +13,7 @@ namespace SkydiveBridge {
     internal volatile int Clicks;
     internal IntPtr Handle;
     internal string Code,Title,Marker;
-    internal long ClickAt,FirstTypedAt;
+    internal long ClickAt,FirstTypedAt,FirstClickAt;
     private Exception problem;
     sealed class PassiveWindow:Form {
        protected override bool ShowWithoutActivation{get{return true;}}
@@ -62,6 +62,7 @@ namespace SkydiveBridge {
        var status=TextBoxLabel(card,"等待 Skydive 操作",46,275,560,47,23,"164E78",true);
        var hint=TextBoxLabel(card,"本地测试    ·    Esc 关闭测试窗口",46,334,560,32,16,"66788B",false);
        button.Click+=delegate{
+          Interlocked.CompareExchange(ref FirstClickAt,Stopwatch.GetTimestamp(),0);
           Clicks++;
           if(input.Text.Trim()==Code){
               ClickAt=Stopwatch.GetTimestamp();

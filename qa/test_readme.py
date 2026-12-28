@@ -14,13 +14,15 @@ PAGES = [(ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "RE
 
 class LandingPage(unittest.TestCase):
     def test_release_links(self):
-        version = skydive_mcp.VERSION
-        self.assertIn('Version="' + version + '"', (ROOT / "src/Resident.cs").read_text(encoding="utf-8"))
+        win = re.search(r'const string Version="([^"]+)"', (ROOT/"src/Resident.cs").read_text(encoding="utf-8")).group(1)
+        versions = {"macos-arm64": skydive_mcp.VERSION, "windows-x64": win}
+        self.assertIn(f'AssemblyFileVersion("{win}.0")', (ROOT/"src/Server.cs").read_text(encoding="utf-8"))
+        self.assertIn(f"skydive-mcp-{skydive_mcp.VERSION}-macos-", (ROOT/"macos/package.py").read_text(encoding="utf-8"))
         for page in PAGES:
-            for platform in ("macos-arm64", "windows-x64"):
+            for platform, version in versions.items():
                 self.assertIn(f"/releases/download/v{version}/skydive-mcp-{version}-{platform}.zip", page)
-            self.assertIn("/releases/tag/v" + version, page)
-            self.assertEqual(set(re.findall(r"\bv?(\d+\.\d+\.\d+)\b", page)), {version})
+                self.assertIn("/releases/tag/v" + version, page)
+            self.assertEqual(set(re.findall(r"\bv?(\d+\.\d+\.\d+)\b", page)), set(versions.values()))
             self.assertEqual({t["name"] for t in skydive_mcp.TOOLS},
                              set(re.findall(r"`(skydive_[a-z_]+)`", page)))
 

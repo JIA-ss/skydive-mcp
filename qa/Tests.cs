@@ -13,7 +13,9 @@ namespace SkydiveBridge {
      public string prompt;
      public string Prepare(){return pre;}
      public string Stage(string s){staged=true;prompt=s;return during;}
-     public void Submit(){submitted=true;submissions++;if(mode=="ambiguous")throw new InvalidOperationException();}
+     public void Submit(System.Action posting){
+       if(mode=="draft_changed"||mode=="unsafe_to_submit"||mode=="submit_button_changed")throw new ApplicationException(mode);
+       posting();submitted=true;submissions++;if(mode=="ambiguous")throw new InvalidOperationException();}
      public string Activity(){
        steps++;
        if(mode=="handover")return "manual_takeover";
@@ -97,11 +99,16 @@ namespace SkydiveBridge {
        s=new Sim{during="draft_unconfirmed"};r=Run(s,()=>false);Check("draft mismatch blocks Enter",s.staged&&!s.submitted&&s.cleared);
        s=new Sim{mode="session"};r=Run(s,()=>false);Check("session change stops polling",Json.Str(r,"state")=="session_changed"&&!s.stop);
        s=new Sim{mode="handover"};r=Run(s,()=>false);Check("manual takeover not interrupted",Json.Str(r,"state")=="manual_takeover"&&!s.stop);
+       foreach(string blocker in new[]{"draft_changed","unsafe_to_submit","submit_button_changed"}){
+           s=new Sim{mode=blocker};r=Run(s,()=>false);
+           Check("unposted draft "+blocker,s.staged&&!s.submitted&&!s.stop&&!s.cleared&&!(bool)r["submitted"]&&
+               (bool)r["draft_possible"]&&!(bool)r["retry_safe"]&&Json.Str(r,"submit_blocker")==blocker&&Json.Str(r,"reply_state")=="not_submitted");
+       }
        s=new Sim{mode="ambiguous"};r=Run(s,()=>false);Check("unknown submission never retried",s.submitted&&!(bool)r["retry_safe"]&&!(bool)r["verified"]);
        s=new Sim();r=Run(s,()=>false);Check("idle without receipt not success",Json.Str(r,"state")=="idle_unverified"&&!(bool)r["ok"]);
        s=new Sim();r=Run(s,()=>s.submitted);Check("new proof plus stable idle",s.steps>=4&&(bool)r["verified"]);
        s=new Sim{mode="hidden"};r=Run(s,()=>s.submitted);Check("stable hidden panel after busy",s.steps>=4&&(bool)r["verified"]);
-       s=new Sim{mode="stop"};r=Run(s,()=>false,1);Check("timeout observes two idle samples",s.stop&&(bool)r["confirmed_stopped"]&&!(bool)r["ok"]);
+       s=new Sim{mode="stop"};r=Run(s,()=>false,1);Check("two idle samples cannot prove a bound stop",s.stop&&(bool)r["stop_idle_observed"]&&!(bool)r["confirmed_stopped"]&&!(bool)r["ok"]);
        s=new Sim{mode="stopFail"};r=Run(s,()=>false,1);Check("unconfirmed stop remains uncertain",s.stop&&!(bool)r["confirmed_stopped"]&&!(bool)r["verified"]);
        Rejected("missing PID",new D{{"window_title","x"},{"instruction","ok"}});
        Rejected("invalid timeout",new D{{"target_pid",888},{"timeout_sec",300},{"instruction","ok"},{"window_title","x"}});
@@ -255,6 +262,13 @@ namespace SkydiveBridge {
        Check("manual takeover never reported as reviewable completion",!Server.ReviewPending(r)&&!s.stop&&s.submissions==1);
        Rejected("draft-only still excludes credentials",new D{{"target_pid",888},{"window_title","test"},{"instruction","输入密码"},{"draft_only",true}});
        Rejected("form timeout bounded",new D{{"target_pid",888},{"window_title","test"},{"instruction","draft"},{"draft_only",true},{"timeout_sec",121}});
+       var timings=new D();var timerJob=new Job();
+       Runner.DemoTiming(timings,timerJob,0,timerJob.StartedTicks-1);
+       Check("missing demo events stay absent",timings.Count==0);
+       Runner.DemoTiming(timings,timerJob,timerJob.StartedTicks+Stopwatch.Frequency,timerJob.StartedTicks+2*Stopwatch.Frequency);
+       Check("demo events share the dispatch clock",(long)timings["first_input_ms"]==1000&&(long)timings["first_click_ms"]==2000);
+       var indices=Target.MatchingIndices(new[]{"a","B","c","d","E"},new[]{"e","B","a","a",null,"d"});
+       Check("batch match is exact, one-based and unique",String.Join(",",indices)=="1,2,4");
        Check("open or collapsed panel never relaunched",!Runner.ShouldLaunch(true,false)&&!Runner.ShouldLaunch(false,true)&&!Runner.ShouldLaunch(true,true)&&Runner.ShouldLaunch(false,false));
        var h=new IntPtr(234);var other=new IntPtr(235);
        Check("background controls pinned to one host and PID",SkydiveUI.SamePanel(3,3,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,other,true)&&!SkydiveUI.SamePanel(3,4,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,h,false));

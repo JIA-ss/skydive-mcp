@@ -104,7 +104,7 @@ namespace SkydiveBridge {
     string cleanup="none";
     bool handedBack;
     uint? inputStamp;
-    long submittedAt;
+    long submittedAt,panelWait;
     string handoff;
     long handoffMs=-1,observedMs=-1;
     IntPtr original;
@@ -115,6 +115,7 @@ namespace SkydiveBridge {
     internal void Describe(D result){
        result["panel_input"]=background?"background_uia":original!=IntPtr.Zero?"focused":"none";
        result["panel_cleanup"]=cleanup;
+       if(panelWait>0)result["panel_wait_ms"]=panelWait;
        result["panel_expanded"]=Debug.ContainsKey("expanded");
        if(handoff!=null){result["focus_handoff"]=handoff;result["handoff_ms"]=handoffMs;}
        if(observedMs>=0)result["target_foreground_ms"]=observedMs;
@@ -166,6 +167,24 @@ namespace SkydiveBridge {
        if(pid==0)return "skydive_not_running";
        if(!Native.Compatible(pid))return "integrity_mismatch";
        var st=ViewState.Capture(v);
+       if(job.CheckHandoff&&st.Busy){
+           // The elevated panel is only visible here. Never expand it while a
+           // preceding task is winding down, and never wait out changed input.
+           var stamp=Native.InputStamp();
+           var wait=Stopwatch.StartNew();
+           do{
+               if(st.Voice||st.Error||!String.IsNullOrEmpty(st.Value)||job.Cancelled||!stamp.HasValue||
+                  Native.InputStamp()!=stamp||!TargetStillSelected()||!Native.NormalKeys())return "handoff_changed";
+               if(wait.ElapsedMilliseconds>=2500)return "handoff_not_ready";
+               Thread.Sleep(70);
+               v=PanelView.Get(pid);
+               if(v.pid!=pid)return "session_changed";
+               st=ViewState.Capture(v);
+               panelWait=wait.ElapsedMilliseconds;
+           }while(st.Busy);
+           if(st.Error||Native.InputStamp()!=stamp)return "handoff_changed";
+       }
+       if(job.CheckHandoff&&!job.Confirm(Job.HandoffCheck))return "handoff_changed";
        if(st.Busy||st.Voice)return "skydive_busy_or_voice";
        if(!string.IsNullOrEmpty(st.Value))return "existing_draft";
        if(!TargetStillSelected())return "target_not_foreground";
@@ -346,14 +365,15 @@ namespace SkydiveBridge {
     IntPtr adjustHost;
     int[] adjustId;
     uint? adjustStamp;
-    public void Submit(){
+    public void Submit(System.Action posting){
+       if(job.CheckHandoff&&!job.Confirm(Job.HandoffCheck))throw new ApplicationException("handoff_changed");
        var v=PanelView.Get();var st=ViewState.Capture(v);
        if(job.Cancelled||v.pid!=pid||!CanEdit(v,st)||st.Busy||st.Voice||!TargetStillSelected())throw new ApplicationException("unsafe_to_submit");
        if(st.Value!=draft||ViewState.Read(st.Editor)!=draft)throw new ApplicationException("draft_changed");
        object p;
        if(st.SubmitButton!=null&&st.SubmitButton.Current.IsEnabled&&st.SubmitButton.TryGetCurrentPattern(InvokePattern.Pattern,out p)){
-          ((InvokePattern)p).Invoke();Debug["commit"]="button";
-       }else if(!background){v.Key(13); Debug["commit"]="enter";}
+          posting();((InvokePattern)p).Invoke();Debug["commit"]="button";
+       }else if(!background){v.Key(13,posting); Debug["commit"]="enter";}
        else throw new ApplicationException("submit_button_changed");
        submittedAt=job.Age.ElapsedMilliseconds;
        inputStamp=Native.InputStamp();
@@ -452,8 +472,15 @@ namespace SkydiveBridge {
         var s=ViewState.Capture(v);object ip;
         if(!s.Busy||s.Voice||s.Stop==null||!String.IsNullOrEmpty(s.Value)||
            job.NativeState!=null&&job.NativeState!="pending")return false;
-        if(s.Stop.TryGetCurrentPattern(InvokePattern.Pattern,out ip)){((InvokePattern)ip).Invoke();return true;}
-        return false;
+        var stamp=Native.InputStamp();
+        if(!stamp.HasValue||!s.Stop.TryGetCurrentPattern(InvokePattern.Pattern,out ip)||!job.Confirm(Job.StopCheck))return false;
+        var current=PanelView.Get(pid);
+        if(current.pid!=pid||!Native.IsSkydive(pid)||!Native.ActiveDesktop())return false;
+        var latest=ViewState.Capture(current);
+        if(!latest.Busy||latest.Voice||latest.Stop==null||!String.IsNullOrEmpty(latest.Value)||
+           !Automation.Compare(s.Stop,latest.Stop)||Native.InputStamp()!=stamp||
+           job.NativeState!=null&&job.NativeState!="pending")return false;
+        ((InvokePattern)ip).Invoke();return true;
     }
     internal void Finish(){
         if(handedBack||draft==null||!job.Submitted||job.Cancelled||

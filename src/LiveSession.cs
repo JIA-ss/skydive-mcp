@@ -137,6 +137,10 @@ namespace SkydiveBridge {
         if(phase=="pending")return question==null&&answering==null;
         return phase=="question"&&text!=null&&text==(answering??question)&&Sessions.SafeQuestion(text);
     }
+    internal bool Owns(TaskStore db,long latest){
+        return !invalid&&epoch>0&&high==latest&&db.Session(job.PanelPid)==epoch&&
+            (state=="ready"||state=="merged")&&addition==null&&question==null&&answering==null;
+    }
     bool CheckNow(){
         if(!Available()||epoch==0)return false;
         try{

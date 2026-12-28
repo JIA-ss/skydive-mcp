@@ -72,6 +72,10 @@ namespace SkydiveBridge {
     public void Dispose(){lock(gate)done=true;timer.Dispose();}
  }
  internal static class Runner {
+    internal static void DemoTiming(D result,Job job,long typed,long clicked){
+       if(typed>=job.StartedTicks)result["first_input_ms"]=job.SinceStart(typed);
+       if(clicked>=job.StartedTicks)result["first_click_ms"]=job.SinceStart(clicked);
+    }
     internal static bool ShouldLaunch(bool overlay,bool host){return !overlay&&!host;}
     static void WaitForChange(IntPtr original,Job job,int limit){
        var sw=Stopwatch.StartNew();
@@ -172,7 +176,7 @@ namespace SkydiveBridge {
              if(q.Mode!=null)job.SteerTargetReady=()=>Native.GetForegroundWindow()==target.Handle&&
                  Native.IsWindowEnabled(target.Handle)&&Native.NormalKeys()&&Native.ActiveDesktop()&&
                  target.Valid()&&Native.Title(target.Handle)==target.Title&&Native.GetForegroundWindow()==target.Handle;
-             job.Events.Arm(q,target.VisibleMarker);
+             job.Events.Arm(q,target.VisibleMarkers);
              armed=job.Age.ElapsedMilliseconds;
           }
        }
@@ -222,6 +226,7 @@ namespace SkydiveBridge {
              result["requires_check"]=true;result["retry_safe"]=false;
           }
           if(q.Demo){
+             DemoTiming(result,job,Interlocked.Read(ref demo.FirstTypedAt),Interlocked.Read(ref demo.FirstClickAt));
              result["button_clicks"]=demo.Clicks;
              result["code_match"]=demo.Accepted; result["typing_seen"]=demo.Typed;result["target_pressed"]=demo.Reached;result["front_samples"]=demo.FrontCount;result["samples"]=demo.CheckCount;
              if(true.Equals(Json.Get(result,"verified"))&&(!demo.Accepted||demo.Clicks!=1)){
@@ -372,6 +377,10 @@ namespace SkydiveBridge {
         for(;;){
             string line=await input.ReadLineAsync().ConfigureAwait(false);
             if(String.IsNullOrEmpty(line))return line;
+            if(line=="?9"||line=="?10"){
+                Interlocked.Exchange(ref job.GetApproval,line=="?9"?Job.StopCheck:Job.HandoffCheck);
+                job.Wake();continue;
+            }
             if(line[0]=='?'&&job.Goal!=null&&line.Length==2&&line[1]>='1'&&line[1]<='8'){
                 Interlocked.Exchange(ref job.GetApproval,line[1]-'0');job.Wake();continue;
             }
@@ -388,6 +397,7 @@ namespace SkydiveBridge {
        using(var rw=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true})
        using(var rr=new StreamReader(pipe,Encoding.UTF8,false,2048,true)){
                D payload=Payload(q);
+               if(job.CheckHandoff)payload["check_handoff"]=true;
                // Windows QPC provides the same monotonic time base for both processes.
                payload["started_ticks"]=job.StartedTicks;
                if(target!=null&&target.Prior!=IntPtr.Zero){
@@ -412,9 +422,9 @@ namespace SkydiveBridge {
                     bool yes=!cancel&&(q.Demo?demo.Accepted&&demo.Clicks==1:
                         (phase==null||phase=="result"||phase=="unverified")&&target.Contains());
                     rw.WriteLine(Heartbeat(cancel,yes,phase));
+                    int n=Interlocked.Exchange(ref job.GetApproval,0);
+                    if(n>0)rw.WriteLine("="+((!cancel||n==Job.StopCheck)&&job.Events!=null&&job.Events.Approve(n)?n:-1));
                     if(!cancel&&q.Mode!=null){
-                        int n=Interlocked.Exchange(ref job.GetApproval,0);
-                        if(n>0)rw.WriteLine("="+(job.Events.Approve(n)?n:-1));
                         var change=job.TakeChange();
                         if(change!=null)rw.WriteLine(change.Frame());
                     }
@@ -453,6 +463,7 @@ namespace SkydiveBridge {
                    q.FocusedEntry=Runner.Bool(d,"entry_hint");
                    if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
                }
+               j.CheckHandoff=Runner.Bool(d,"check_handoff");
                if(d.ContainsKey("tag"))q.Tag=Json.Str(d,"tag");
                var target=new Target(q){CheckUniqueTitle=!q.Demo};
                if(!synthetic)target.ReadOrigin(d);
@@ -463,13 +474,16 @@ namespace SkydiveBridge {
                        if(q.Mode!=null&&line.StartsWith("+",StringComparison.Ordinal)){
                            j.PostChange(Change.Parse(line));continue;
                        }
-                       if(q.Mode!=null&&line.StartsWith("=",StringComparison.Ordinal)){
+                       if(line.StartsWith("=",StringComparison.Ordinal)){
                            j.Verdict=Int32.Parse(line.Substring(1));j.Wake();continue;
                        }
+                       // A cancelled job can still request a last ownership check before Stop.
+                       if(line=="cancel"){j.Cancelled=true;continue;}
                        if(!ApplyHeartbeat(line,j,receipt))break;
                     }}catch{}j.Cancelled=true;
                   }));listen.IsBackground=true;listen.Start();
-                  if(q.Mode!=null){j.Goal=q;j.PanelMessage=line=>writer.WriteLine(line);}
+                  if(q.Mode!=null)j.Goal=q;
+                  j.PanelMessage=line=>writer.WriteLine(line);
                   if(!q.Demo)j.PublishHint=hint=>writer.WriteLine("!"+hint);
                   var ui=new SkydiveUI(j,q.Demo,target);
                   D r=Workflow.Execute(j,q,ui,()=>!callingProcess.HasExited&&target.Valid(),()=>receipt.WaitOne(0));

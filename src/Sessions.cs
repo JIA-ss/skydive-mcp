@@ -141,7 +141,7 @@ namespace SkydiveBridge {
             return new D{{"ok",true},{"state",matched?"matched":"not_matched"},{"verified",matched}};
         }
         var tests=q.ExpectedTexts??new[]{q.Expected};
-        var found=Enumerable.Range(0,tests.Length).Where(i=>t.VisibleMarker(tests[i])).Select(i=>i+1).ToArray();
+        var found=t.VisibleMarkers(tests);
         bool success=found.Length==tests.Length&&t.ReadyToSend()&&t.Contains()&&Native.ActiveDesktop()&&t.ReadyToSend();
         return new D{{"ok",true},{"state",success?"matched":"not_matched"},{"matched_indices",found},{"verified",success}};
     }
@@ -166,12 +166,16 @@ namespace SkydiveBridge {
             if(args.ContainsKey("allow_uac"))plan["allow_uac"]=Runner.Bool(args,"allow_uac");
             plans.Add(plan);
         }
-        var receipts=new List<D>();D last=null;
+        var receipts=new List<D>();D last=null;Delivery prior=null;
         for(int i=0;i<plans.Count&&!parent.Cancelled&&!Server.Closing;i++){
-            var child=new Job{Parent=parent,Scope=parent.Scope,Id=parent.Id};
+            var child=new Job{Parent=parent,Scope=parent.Scope,Id=parent.Id,PreviousStep=prior,CheckHandoff=prior!=null};
             child.Events=new Delivery(child);
             D r;
+            long waited=0;
             try{
+                if(prior!=null){
+                    try{prior.WaitHandoff(child);}finally{waited=child.Age.ElapsedMilliseconds;}
+                }
 #if GOAL_FIXTURE
                 r=GoalFixture.Call(child,"skydive_send",plans[i]);
 #else
@@ -181,11 +185,17 @@ namespace SkydiveBridge {
 #endif
             }catch(ApplicationException ex){r=child.Reply(ex.Message);}
             catch{r=child.Reply("step_unconfirmed");}
+            if(prior!=null)r["handoff_wait_ms"]=waited+Convert.ToInt64(Json.Get(r,"panel_wait_ms"));
+            child.Events.CheckStop(r);
             child.Events.Finish(r);
+            prior=child.Events;
             last=child.Events.Wait(0);
-            receipts.Add(new D{{"job_id",child.Token},{"state",last["state"]},{"verified",last["verified"]}});
+            var step=new D{{"job_id",child.Token},{"state",last["state"]},{"verified",last["verified"]}};
+            if(i>0)step["handoff_wait_ms"]=last["handoff_wait_ms"];
+            receipts.Add(step);
             if(!true.Equals(Json.Get(last,"ok"))||!true.Equals(last["verified"])||Json.Str(last,"next_action")!="done"||Json.Str(last,"reply_state")!="result")break;
         }
+        if(last==null)return LiveSession.Rejected("cancelled_before_send");
         bool all=receipts.Count==plans.Count&&true.Equals(Json.Get(last,"ok"))&&true.Equals(Json.Get(last,"verified"))&&Json.Str(last,"reply_state")=="result"&&!parent.Cancelled;
         string next=Json.Str(last,"next_action");
         return new D{{"ok",all},{"verified",all},{"state",all?"verified":"chain_stopped"},{"retry_safe",false},

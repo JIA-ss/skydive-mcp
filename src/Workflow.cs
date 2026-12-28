@@ -245,13 +245,38 @@ namespace SkydiveBridge {
              Native.GetForegroundWindow()==Handle&&Native.Focus()==h;
        }catch{return false;}
     }
-    internal bool VisibleMarker(string text){
-       return Native.ActiveDesktop()&&Valid()&&Native.Title(Handle)==Title&&Contains(Handle,text)&&Valid();
+    internal static int[] MatchingIndices(string[] texts,IEnumerable<string> values){
+       var found=new HashSet<string>(values,StringComparer.Ordinal);
+       return Enumerable.Range(0,texts.Length).Where(i=>found.Contains(texts[i])).Select(i=>i+1).ToArray();
+    }
+    // Filter in the provider and cache only matching, non-password controls.
+    // No accessible text is retained after the caller receives the indices.
+    internal int[] VisibleMarkers(string[] texts){
+       if(!Native.ActiveDesktop()||!ReadyToSend())return new int[0];
+       if(texts.Length==1)return Contains(Handle,texts[0])&&ReadyToSend()?new[]{1}:new int[0];
+       var tests=texts.SelectMany(x=>new Condition[]{
+           new PropertyCondition(AutomationElement.NameProperty,x),
+           new PropertyCondition(ValuePattern.ValueProperty,x)}).ToArray();
+       var filter=new AndCondition(new PropertyCondition(AutomationElement.IsOffscreenProperty,false),
+           new PropertyCondition(AutomationElement.IsPasswordProperty,false),new OrCondition(tests));
+       var cache=new CacheRequest{TreeScope=TreeScope.Element,AutomationElementMode=AutomationElementMode.None};
+       cache.Add(AutomationElement.NameProperty);cache.Add(ValuePattern.ValueProperty);
+       try{
+           var root=AutomationElement.FromHandle(Handle);
+           var values=new HashSet<string>(StringComparer.Ordinal);
+           using(cache.Activate()){
+               foreach(AutomationElement el in root.FindAll(TreeScope.Subtree,filter)){
+                   values.Add(el.GetCachedPropertyValue(AutomationElement.NameProperty,true) as string);
+                   values.Add(el.GetCachedPropertyValue(ValuePattern.ValueProperty,true) as string);
+               }
+           }
+           return Native.ActiveDesktop()&&ReadyToSend()?MatchingIndices(texts,values):new int[0];
+       }catch(ElementNotAvailableException){return new int[0];}
     }
     internal bool Contains(){
        if(!Valid())throw new ApplicationException("target_changed");
        if(controlState!=null)return ReadyToSend()&&ControlMatches()&&Valid();
-       if(expectedTexts!=null)return ReadyToSend()&&expectedTexts.All(text=>Contains(Handle,text))&&Valid();
+       if(expectedTexts!=null)return VisibleMarkers(expectedTexts).Length==expectedTexts.Length;
        return !string.IsNullOrWhiteSpace(Expected)&&Contains(Handle,Expected);
     }
     bool ControlMatches(){
@@ -301,7 +326,7 @@ namespace SkydiveBridge {
  internal interface IEndpoint {
     string Prepare();
     string Stage(string s);
-    void Submit();
+    void Submit(Action posting);
     string Activity();
     bool TryStop();
     bool ClearOwnDraft();
@@ -326,8 +351,14 @@ namespace SkydiveBridge {
             if(state==null&&(!valid()||job.Cancelled||observed()))state="target_or_request_changed";
           }
           if(state==null){
-            mode="submit";job.Submitted=true;
-            ep.Submit();posted=Stopwatch.GetTimestamp();sentAt=job.Age.ElapsedMilliseconds;
+            mode="submit";
+            // A failed validation leaves a draft. Once invocation starts, failure
+            // may mean a lost acknowledgement and must never trigger a retry.
+            ep.Submit(delegate{
+                if(job.Cancelled)throw new ApplicationException("cancelled_before_send");
+                job.Submitted=true;
+            });
+            posted=Stopwatch.GetTimestamp();sentAt=job.Age.ElapsedMilliseconds;
             mode="wait";var deadline=Stopwatch.StartNew();
             long seenAt=-1,idleAt=-1,errorAt=-1;
             job.SteeringOpen=req.Mode!=null;
@@ -347,7 +378,7 @@ namespace SkydiveBridge {
                  job.WaitForChange(phase,175);continue;
               }
               errorAt=-1;
-              if(activity=="working"){if(!observedActive){activeAt=job.Age.ElapsedMilliseconds;busy=Stopwatch.GetTimestamp();}observedActive=true;idleAt=-1;if(req.CancelTrial){state="cancelling_test";break;}}
+              if(activity=="working"){if(!observedActive){activeAt=job.Age.ElapsedMilliseconds;busy=Stopwatch.GetTimestamp();}observedActive=true;idleAt=-1;if(req.CancelTrial&&(phase=="pending"||deadline.ElapsedMilliseconds>5000)){state="cancelling_test";break;}}
               // An idle panel between steps does not end a matched running task.
               // While waiting for a match, allow the local task store to catch up.
               int interval=!observedActive&&req.Tag!=null&&deadline.ElapsedMilliseconds<450?32:175;
@@ -384,12 +415,16 @@ namespace SkydiveBridge {
                 }
               }
             }catch{}
-          }else if(job.InputStarted){
+          }else if(job.InputStarted&&mode!="submit"){
             try{cleared=ep.ClearOwnDraft();if(cleared)job.InputStarted=false;}catch{}
           }
        }
        if(req.CancelTrial&&confirmed){Thread.Sleep(9000);receipt=observed();if(!receipt&&valid())state="cancelled";}
-       D report=job.Reply(state??"unknown",ok);if(req.CancelTrial&&confirmed&&!receipt&&state=="cancelled"){report["ok"]=true;report["cancelled"]=true;}
+       D report=job.Reply(state??"unknown",ok);if(req.CancelTrial&&confirmed&&!receipt&&state=="cancelled"){report["cancelled"]=true;}
+       if(mode=="submit"&&!job.Submitted){
+          report["submit_blocker"]=state;report["reply_state"]="not_submitted";
+          report["requires_check"]=true;
+       }
        if(preparedAt>=0)report["prepare_ms"]=preparedAt-prepareStart;
        if(stagedAt>=0)report["stage_ms"]=stagedAt-preparedAt;
        if(sentAt>=0){
@@ -402,7 +437,7 @@ namespace SkydiveBridge {
           report["busy_ms"]=job.SinceStart(busy);
        }
        report["phase"]=mode;report["observed_busy"]=observedActive;report["proof"]=receipt;
-       report["stop_attempted"]=stopAttempt;report["confirmed_stopped"]=confirmed;report["own_draft_cleared"]=cleared;
+       report["stop_attempted"]=stopAttempt;report["stop_idle_observed"]=confirmed;report["confirmed_stopped"]=false;report["own_draft_cleared"]=cleared;
        report["retry_safe"]=!job.Submitted&&!job.InputStarted;
        if(req.DraftOnly){
            report["draft_only"]=true;

@@ -1,6 +1,14 @@
-# Windows 常驻桥接 1.13.9
+# Windows 常驻桥接 1.14.0
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
+
+## Windows 1.14.0
+
+- 状态、核验、只读设置、补充和回执查询独立处理。最多六个并发短查询，饱和时返回 `reader_busy`。停止请求无需等待这些查询。收到 `cancellation_requested` 后回读原任务。桥接在操作停止按钮前核实原生任务归属，只有面板连续空闲且同一任务留下暂停或停止证据才返回 `confirmed_stopped=true` 和 `stop_evidence`。任务结束但证据不足时，先检查原生界面。
+- 面板最终核对未通过时，`submit_blocker` 给出原因。若 `submitted=false` 且 `draft_possible=true`，保留草稿，不补发。已调用提交按钮或回车后发生异常时，仍按可能已经送达处理。
+- 多项文字核验及进度标记按批次读取。每个观察器复用独立只读连接，每次采样结束即释放快照。任务库布局变化时重新检查。
+- 串联步骤遇到上一任务收尾时，最多等待约 2.5 秒检查队列及原窗口。若需通过面板助手确认，另有最多约 2.5 秒等待面板空闲。后续提交前再次检查上一步回执，任务变更或等待超时会停止交接。查看 `handoff_wait_ms`、`handoff_changed` 和 `handoff_not_ready`。
+- `skydive_self_test` 观察到首次非空输入和首次触发验证按钮时，分别给出 `first_input_ms`、`first_click_ms`，均从桥接任务开始计时。仅限测试窗口，不记录其他应用的输入。
 
 ## 使用
 
@@ -185,4 +193,4 @@ python qa\feature_checks.py
 
 唤醒回归使用临时模拟 CLI，验证同回合、跨进程、断开连接和去重。默认的 `feature_checks.py` 只检查正式程序的工具入口、读取与拒绝分支。用户允许占用前台、屏幕共享和消耗用量后，可另行运行 `python qa\feature_checks.py --live`。它会先核实桌面状态，再启动两个临时窗口，通过 MCP 检查标注和控件，逐窗执行并独立核对输入和点击次数。第二个窗口的测试数字只通过第一步备注交接。另可在相同授权下为此命令追加 `--session live` 或 `--session warmup`，用一个新窗口演练原会话问答或短预热。只有预设测试问题、当前提问编号和目标都一致时才补充随机数字。任务提前结束、接管或失焦时检查会停止，不会重发。不会修改速度或推理档位。
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.13.9`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.14.0`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
