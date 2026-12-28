@@ -284,6 +284,11 @@ namespace SkydiveBridge {
        var v=PanelView.Get(pid);
        var s=ViewState.Capture(v);
        if(!s.Busy||s.Stop==null||s.Error||s.Voice||LiveSession.Blocked(s.Notice)||!String.IsNullOrEmpty(s.Value))return "not_available";
+#if SKYDIVE_INTERRUPT_REPLY
+       // Only the separate live test binary interrupts the reply before opening
+       // the editor. The normal bridge must recover the original receipt itself.
+       if(job.Goal.Mode=="live")return "not_available";
+#endif
        if(Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
           !Native.NormalKeys()||!Native.ActiveDesktop())return "target_not_ready";
        var stamp=Native.InputStamp();
@@ -405,13 +410,15 @@ namespace SkydiveBridge {
           if(handoff!=null)return;
           handoffMs=elapsed;
           if(front==target.Handle){handoff="native";return;}
-          if(front==IntPtr.Zero){
-             if(elapsed>450||job.Cancelled||s.Voice||s.Error||inputStamp!=Native.InputStamp())handoff="no_foreground";
-             return;
+          bool missing=front==IntPtr.Zero;
+          if(missing){
+             if(elapsed>450||job.Cancelled||s.Voice||s.Error||inputStamp!=Native.InputStamp()||
+                Native.DesktopState()!="no_foreground"){handoff="no_foreground";return;}
+             if(!s.Busy||elapsed<60)return;
           }
-          bool shell=Native.ShellSurface(front);
+          bool shell=!missing&&Native.ShellSurface(front);
           bool initial=target.IsPrior(front);
-          if(background||(!shell&&!initial&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
+          if(background||(!missing&&!shell&&!initial&&front!=original)||v.pid!=pid||!Native.IsSkydive(pid)){
              handoff=background?"background":target.Prior==IntPtr.Zero?"no_prior":front==target.Prior?"prior_blocked":
                  Native.Pid(front)==target.PriorPid?"prior_owner":"other";return;
           }
@@ -421,16 +428,16 @@ namespace SkydiveBridge {
           if(!s.Busy&&handoffMs<=450)return;
           bool valid=target.ReadyToSend()&&Native.IsWindowEnabled(target.Handle);
           bool interrupted=!s.Busy||job.Cancelled||job.NativeState!=null&&!(revision>0&&job.NativeState=="pending")||!Native.NormalKeys()||
-              !Native.IsWindowEnabled(front)||!Native.ActiveDesktop();
+              (!missing&&!Native.IsWindowEnabled(front))||!Native.ActiveDesktop();
           var stamp=Native.InputStamp();
           if(!MayReturnFocus(Native.GetForegroundWindow()==front,valid,interrupted,inputStamp,
                              stamp,job.Age.ElapsedMilliseconds-submittedAt)){
              handoff=stamp!=inputStamp?"new_input":"skipped";return;
           }
-          if(job.Cancelled||(initial&&!target.IsPrior(front))||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){
+          if(job.Cancelled||(missing&&Native.DesktopState()!="no_foreground")||(initial&&!target.IsPrior(front))||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){
              handoff="interrupted";return;
           }
-          handoff=Native.SetForegroundWindow(target.Handle)?(shell?"shell_return":initial?"initial_return":"panel_return"):"denied";
+          handoff=Native.SetForegroundWindow(target.Handle)?(missing?"foreground_return":shell?"shell_return":initial?"initial_return":"panel_return"):"denied";
           if(Native.GetForegroundWindow()==target.Handle)observedMs=job.Age.ElapsedMilliseconds-submittedAt;
        }catch{handoff="unknown";}
     }

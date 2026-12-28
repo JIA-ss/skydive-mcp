@@ -53,7 +53,7 @@ namespace SkydiveBridge {
        form.Controls.Add(card);
        Action align=delegate {card.Left=(form.ClientSize.Width-card.Width)/2;card.Top=Math.Max(20,(form.ClientSize.Height-card.Height)/2);};
        form.Resize+=delegate{align();};
-       TextBoxLabel(card,"SKYDIVE      /      "+Title.ToUpperInvariant(),46,28,560,28,15,"047867",true);
+       TextBoxLabel(card,Title,46,16,560,46,29,"047867",true);
        TextBoxLabel(card,"本地操作验证    Test code",44,64,520,60,36,"17283C",true);
        TextBoxLabel(card,"Enter the test code in the field and click Verify.",46,132,592,34,18,"44576E",false);
        var input=new TextBox{Name="TestCode",AccessibleName="测试码 Test code",Location=new Point(49,203),Size=new Size(370,56),Font=new Font("Consolas",34,FontStyle.Bold,GraphicsUnit.Pixel),TextAlign=HorizontalAlignment.Center,MaxLength=12,Multiline=false,BorderStyle=BorderStyle.FixedSingle,TabIndex=0};

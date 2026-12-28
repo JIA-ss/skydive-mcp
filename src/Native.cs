@@ -49,16 +49,52 @@ namespace SkydiveBridge {
     internal static int Pid(IntPtr h){uint id;GetWindowThreadProcessId(h,out id);return (int)id;}
     internal static string Class(IntPtr h){var b=new StringBuilder(512);GetClassName(h,b,b.Capacity);return b.ToString();}
     internal static string Title(IntPtr h){var b=new StringBuilder(512);GetWindowText(h,b,b.Capacity);return b.ToString();}
-    internal static bool ActiveDesktop(){
-        IntPtr h=GetForegroundWindow();
-        if(h==IntPtr.Zero)return false;
-        try{
-           string n=BinName(Pid(h));
-           return !String.IsNullOrEmpty(n)&&!n.Equals("LockApp.exe",StringComparison.OrdinalIgnoreCase)&&
-                  !n.Equals("LogonUI.exe",StringComparison.OrdinalIgnoreCase)&&!n.Equals("consent.exe",StringComparison.OrdinalIgnoreCase);
-        }
-        catch {return false;}
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj,int index,out int data,int size,out int needed);
+    [DllImport("wtsapi32.dll",CharSet=CharSet.Unicode)] static extern bool WTSQuerySessionInformation(IntPtr server,int session,int query,out IntPtr data,out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
+    // The foreground window can briefly disappear as the native panel collapses.
+    // This does not identify the input desktop, or distinguish a disconnected session.
+    // WIN32 WTSINFOEXW has an eight-byte-aligned union on x64. Read only the
+    // level and session state prefix. Never copy the identifying strings.
+    [StructLayout(LayoutKind.Explicit,Size=20)] struct SessionInfo {
+       [FieldOffset(0)] internal int Level;
+       [FieldOffset(8)] internal int Id;
+       [FieldOffset(12)] internal int State;
+       [FieldOffset(16)] internal int Flags;
     }
+    internal static bool UnlockedSession(int level,int owner,int current,int state,int flags){
+       return level==1&&owner==current&&current>0&&state==0&&flags==1;
+    }
+    internal static string DesktopState(){
+        try{
+           IntPtr desk=GetThreadDesktop(GetCurrentThreadId());
+           const int UoiIo=6,WtsSessionInfoEx=25,WtsCurrentSession=-1;
+           int receiving,size;
+           if(desk==IntPtr.Zero||!GetUserObjectInformation(desk,UoiIo,out receiving,4,out size)||size!=4)return "unknown";
+           if(receiving==0)return "inactive_desktop";
+           IntPtr h=GetForegroundWindow();
+           if(h==IntPtr.Zero){
+              IntPtr buf;
+              if(!WTSQuerySessionInformation(IntPtr.Zero,WtsCurrentSession,WtsSessionInfoEx,out buf,out size))return "unknown";
+              try{
+                 if(buf==IntPtr.Zero||size<Marshal.SizeOf(typeof(SessionInfo)))return "unknown";
+                 var info=(SessionInfo)Marshal.PtrToStructure(buf,typeof(SessionInfo));
+                 using(var process=Process.GetCurrentProcess())
+                    return UnlockedSession(info.Level,info.Id,process.SessionId,info.State,info.Flags)?"no_foreground":"session_inactive";
+              }
+              finally{if(buf!=IntPtr.Zero)WTSFreeMemory(buf);}
+           }
+           string n=BinName(Pid(h));
+           if(String.IsNullOrEmpty(n))return "unknown";
+           return n.Equals("LockApp.exe",StringComparison.OrdinalIgnoreCase)||n.Equals("LogonUI.exe",StringComparison.OrdinalIgnoreCase)||
+                  n.Equals("consent.exe",StringComparison.OrdinalIgnoreCase)?"protected":"foreground";
+        }
+        catch{return "unknown";}
+    }
+    internal static bool Interactive(string state){return state=="foreground"||state=="no_foreground";}
+    internal static bool ActiveDesktop(){return Interactive(DesktopState());}
     [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
     class AppManager {}
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("2e941141-7f97-4756-ba1d-9decde894a3d")]

@@ -1,10 +1,11 @@
-# Windows 常驻桥接 1.14.1
+# Windows 常驻桥接 1.14.2
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
 
-## Windows 1.14.1
+## Windows 1.14.2
 
 - 状态新增 `native_task_active`。即使当前连接空闲，只要最新可见原生任务仍在运行或排队，桥接就拒绝下一次派发。读取时跳过隐藏的补充记录。请查看原任务，勿用重连重发。
+- 本连接已请求取消但未操作原生停止按钮时，仍可核对未完成的普通提问。只有原回执明确记录 `stop_attempted=false` 才允许断线停止。缺少记录、已尝试停止或已确认停止时拒绝再次操作。
 - Windows 可用 `skydive_stop(job_id=...)` 指明要取消的本连接任务。断线后只支持一种恢复场景。最近 15 分钟内的普通 live 提问在写入答复前中断，原始加密回执、任务、会话、最新记录和空队列必须再次匹配。仅在已授权结束该任务时调用，当前面板有草稿或语音时无法执行。发出前保存一次性标记，回执不明不得重发。此操作不回答问题，也不重新执行目标。
 - 自测使用与普通目标相同的前台核对和交接逻辑。仅在测试输入框确实获得焦点时提供直接键入提示。查看 `activation_method`、`focus_trace` 和 `focus_handoff` 区分窗口可见、目标激活和面板提交后的焦点返回。
 
@@ -136,6 +137,8 @@ while r["next_action"] == "wait_for_event":
 
 Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接只在提交后 450 毫秒内尝试一次交还焦点。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
 
+- `desktop_state=no_foreground` 表示 Windows 没有前台窗口，且已确认当前桌面接收输入、会话连接并已解锁。此时允许激活已匹配目标。面板收起后若仍满足目标和输入核对条件，`focus_handoff=foreground_return` 表示系统接受了交还焦点的请求。保护桌面、断线、锁屏或状态不明时禁止操作。
+- `input_state` 区分近期输入（recent）、按键或鼠标按钮按住（held）、时钟变化（clock_changed）、无法读取（unavailable）和空闲（idle）。不返回具体按键。
 - 状态中的 `input_idle` 表示 Windows 已超过 1.5 秒未记录输入，且检查的修饰键和鼠标按钮已松开。应用模拟的输入也可能被计入。该值仅供参考，不能确认用户已让出桌面。
 - 激活目标窗口失败时查看 `activate_ms` 和 `activation_blocked`。激活过程中如果出现新输入，桥接跳过后续切换尝试。回执的 `target_foreground_ms` 记录最近一次提交后首次实测目标窗口位于前台的耗时，单位为毫秒。未观察到时省略。观察过程不会重复激活目标。
 - `focus_handoff` 的 `native` 表示检查时目标已在前台。`shell_return`、`panel_return` 和 `initial_return` 表示 Windows 已接受从系统外壳、原面板或已核对的起始窗口返回目标的请求。起始窗口取自本次激活前，或同一连接最近 15 秒内无新输入的空闲状态检查。仅在提交后 450 毫秒内、确认原窗口及所属进程未变且无新输入时尝试一次。其他窗口不主动抢回焦点。`denied` 表示系统拒绝请求。其他值表示跳过或未能判断。`handoff_ms` 从提交时算起。
@@ -197,4 +200,11 @@ python qa\feature_checks.py
 
 唤醒回归使用临时模拟 CLI，验证同回合、跨进程、断开连接和去重。默认的 `feature_checks.py` 只检查正式程序的工具入口、读取与拒绝分支。用户允许占用前台、屏幕共享和消耗用量后，可另行运行 `python qa\feature_checks.py --live`。它会先核实桌面状态，再启动两个临时窗口，通过 MCP 检查标注和控件，逐窗执行并独立核对输入和点击次数。第二个窗口的测试数字只通过第一步备注交接。另可在相同授权下为此命令追加 `--session live` 或 `--session warmup`，用一个新窗口演练原会话问答或短预热。只有预设测试问题、当前提问编号和目标都一致时才补充随机数字。任务提前结束、接管或失焦时检查会停止，不会重发。不会修改速度或推理档位。
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.14.1`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+断线停止实机检查也会共享屏幕、占用输入和消耗用量。仅在同样授权下运行以下命令。测试构建在写入答复前返回不可用，随后关闭连接。另一个正式桥接进程核对任务和回执，按编号停止。只有面板和原生记录均确认时才通过。若检查未通过，不要重发任务。
+
+~~~powershell
+.\build.ps1 -Tests
+python -B qa\feature_checks.py --live --session live --interrupt-exe .\dist\InterruptedReplyFixture.exe
+~~~
+
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.14.2`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

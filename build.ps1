@@ -13,6 +13,8 @@ try {
   if($Tests){
     & $csc @opts /out:dist\BridgeFixture.exe /main:SkydiveBridge.LiveFixture @sources qa\LiveFixture.cs
     if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
+    & $csc @opts /define:SKYDIVE_INTERRUPT_REPLY /out:dist\InterruptedReplyFixture.exe @sources
+    if($LASTEXITCODE -ne 0){throw 'Interrupted reply fixture build failed'}
     & $csc @opts /out:dist\Tests.exe /main:SkydiveBridge.Tests @sources qa\Tests.cs
     if($LASTEXITCODE -ne 0){throw 'Test build failed'}
     & $csc @opts /define:SKYDIVE_FIXTURE /out:dist\ResidentFixture.exe /main:SkydiveBridge.ResidentFixture @sources qa\ResidentFixture.cs

@@ -95,6 +95,7 @@ namespace SkydiveBridge {
            target.Prior=before;target.PriorPid=Native.Pid(before);
        }
        if(before==target.Handle)return true;
+       if(before==IntPtr.Zero&&Native.DesktopState()!="no_foreground")return false;
        if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
           !stamp.HasValue||stamp!=Native.InputStamp()||Native.GetForegroundWindow()!=before)return false;
        method="foreground";
@@ -112,11 +113,13 @@ namespace SkydiveBridge {
           }catch{}
           WaitForChange(before,job,200);
        }
-       return Native.GetForegroundWindow()==target.Handle&&target.ReadyToSend()&&Native.InputStamp()==stamp;
+       return !job.Cancelled&&Native.NormalKeys()&&Native.GetForegroundWindow()==target.Handle&&
+          target.ReadyToSend()&&Native.InputStamp()==stamp&&Native.ActiveDesktop();
     }
     internal static D Status(bool busy){
        int id=Native.ProcessId();int self=Native.Mine;int dest=Native.Level(id);
-       bool install=id!=0||Native.IsInstalled(),available=Native.ActiveDesktop(),safe=Native.Compatible(id);
+       string desktop=Native.DesktopState();
+       bool install=id!=0||Native.IsInstalled(),available=Native.Interactive(desktop),safe=Native.Compatible(id);
        bool vis=false,focus=false,editable=false,draft=false,working=false,voice=false,empty=false;
        if(id!=0){
           var v=PanelView.Get(id);
@@ -129,7 +132,7 @@ namespace SkydiveBridge {
        }
        string state=!install?"not_installed":!available?"desktop_unavailable":busy?"bridge_busy":id==0?"not_started":!safe?(Server.PanelUac?"uac_on_demand":"integrity_mismatch"):working||voice?"busy_or_voice":draft?"existing_draft":!vis?"closed":!editable?"editor_unconfirmed":!empty?"not_idle":"ready";
        return new D{{"ok",true},{"state",state},{"ready",state=="ready"},{"uac_on_demand",Server.PanelUac},{"can_request",new[]{"uac_on_demand","ready","closed"}.Contains(state)},{"installed",install},{"running",id!=0},{"package",Native.Release(id)},
-          {"pid",id},{"mcp_level",self},{"skydive_level",dest},{"desktop",available},{"open",vis},{"focused",focus},{"busy",busy},{"ui_checked",safe&&vis},{"draft",draft},{"voice",voice},{"working",working}};
+          {"pid",id},{"mcp_level",self},{"skydive_level",dest},{"desktop",available},{"desktop_state",desktop},{"open",vis},{"focused",focus},{"busy",busy},{"ui_checked",safe&&vis},{"draft",draft},{"voice",voice},{"working",working}};
     }
     internal static bool Bool(D d,string name){
        if(!d.ContainsKey(name))return false;
@@ -530,8 +533,8 @@ namespace SkydiveBridge {
         return true.Equals(Json.Get(d,"finished"))&&true.Equals(Json.Get(d,"submitted"))&&
             true.Equals(Json.Get(d,"request_matched"))&&Json.Str(d,"state")=="needs_input"&&
             Json.Str(d,"reply_state")=="question"&&Json.Str(d,"session_mode")=="live"&&
-            Json.Str(d,"steer_state")=="unconfirmed"&&!true.Equals(Json.Get(d,"stop_attempted"))&&
-            !true.Equals(Json.Get(d,"cancellation_requested"))&&Sessions.SafeQuestion(Json.Str(d,"reply_text"))&&
+            Json.Str(d,"steer_state")=="unconfirmed"&&false.Equals(Json.Get(d,"stop_attempted"))&&
+            !true.Equals(Json.Get(d,"confirmed_stopped"))&&Sessions.SafeQuestion(Json.Str(d,"reply_text"))&&
             new[]{"change_during_open","no_editor","not_busy","not_available","input_changed"}.Contains(Json.Str(d,"steer_error"));
     }
     static bool Matches(Record record,int pid,ref long session,bool stopped){

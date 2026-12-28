@@ -92,7 +92,7 @@ namespace SkydiveBridge {
        }
        var now=DateTime.UtcNow;
        var pendingStop=new Record{Ticket=new Ticket{Row=8},Created=now,Result=new D{
-           {"request_matched",true},{"finished",true},{"submitted",true},{"state","needs_input"},{"reply_state","question"},
+           {"request_matched",true},{"finished",true},{"submitted",true},{"stop_attempted",false},{"state","needs_input"},{"reply_state","question"},
            {"session_mode","live"},{"steer_state","unconfirmed"},{"steer_error","change_during_open"},{"reply_text","Which row?"}}};
        Check("explicit stop only for a recent pre-write question",QuestionStop.Eligible(pendingStop,now)&&
              !QuestionStop.Eligible(pendingStop,now.AddMinutes(16))&&!QuestionStop.Eligible(pendingStop,now.AddSeconds(-1)));
@@ -304,6 +304,19 @@ namespace SkydiveBridge {
            !ForegroundOrigin.Fresh(4,92,93)&&!ForegroundOrigin.Fresh(4,null,null));
        Check("idle hint never treats missing, future or held input as quiet",!QuickRun.InputIdle(null,2000,true)&&
            !QuickRun.InputIdle(2001,2000,true)&&!QuickRun.InputIdle(1,2000,false)&&!QuickRun.InputIdle(500,2000,true));
+       Check("input hints distinguish holds and recent activity without reporting keys",
+           QuickRun.InputState(1,2000,false)=="held"&&QuickRun.InputState(500,2000,true)=="recent"&&
+           QuickRun.InputState(2001,2000,true)=="clock_changed"&&QuickRun.InputState(null,2000,true)=="unavailable");
+       Check("unfocused desktop requires a connected unlocked matching session",
+           Native.UnlockedSession(1,3,3,0,1)&&!Native.UnlockedSession(1,3,3,0,0)&&
+           !Native.UnlockedSession(1,3,3,0,-1)&&!Native.UnlockedSession(1,3,3,4,1)&&
+           !Native.UnlockedSession(1,2,3,0,1)&&!Native.UnlockedSession(2,3,3,0,1));
+       pendingStop.Result["stop_attempted"]=false;pendingStop.Result["cancellation_requested"]=true;
+       Check("a local cancel without a native stop remains recoverable",QuestionStop.Eligible(pendingStop,now));
+       pendingStop.Result.Remove("stop_attempted");
+       Check("unknown native stop status cannot authorize another stop",!QuestionStop.Eligible(pendingStop,now));
+       Check("only verified desktops may receive focus",Native.Interactive("no_foreground")&&Native.Interactive("foreground")&&
+           !Native.Interactive("protected")&&!Native.Interactive("session_inactive")&&!Native.Interactive("inactive_desktop")&&!Native.Interactive("unknown"));
        Check("idle hint survives tick rollover",QuickRun.InputIdle(499,2000,true)&&QuickRun.InputIdle(UInt32.MaxValue-999,501,true));
        Check("handoff is limited to an eligible window",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
           !SkydiveUI.MayReturnFocus(false,true,false,22,22,120)&&!SkydiveUI.MayReturnFocus(true,false,false,22,22,120));
