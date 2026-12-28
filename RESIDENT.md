@@ -1,6 +1,12 @@
-# Windows 常驻桥接 1.14.2
+# Windows 常驻桥接 1.14.3
 
 这个 Windows 桥接基于 [Skydive Windows MCP](https://github.com/kxbinger-tech/skydive-windows-mcp/tree/295f0f3fc3073adae30da226c960d1fb46d2f611)，任务库读取和匹配参考 [Skydive CLI](https://github.com/Wangnov/skydive-cli/tree/a865256d41d60e0cf5e6f0b6cc1122225c512894)。本包仅包含 Windows x64 桥接，不包含原生 Skydive 应用。
+
+## Windows 1.14.3
+
+- 如果前台是空闲的 Skydive 输入面板，面板助手会先核对窗口、进程、输入状态和编辑器，再尝试切到已经指定的目标。无需预先点击桌面。空闲不足、草稿、语音、阻塞提示、目标变化或其他活动任务都会阻止交接。
+- 双窗口交接仅接受已验证的上一步窗口。普通提问的续答在写入前和提交前分别核对任务、队列和原问题。展开面板后、写入前中断时，只有仍能确认空编辑器、原任务和目标，才尝试归还焦点。
+- 如果测试客户端发现连接关闭，会立即结束等待。看到 `worker_unconfirmed` 时，按原编号核对任务和实际结果，不要重新派发。
 
 ## Windows 1.14.2
 
@@ -135,7 +141,11 @@ while r["next_action"] == "wait_for_event":
 
 ### 焦点交接与诊断
 
-Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接只在提交后 450 毫秒内尝试一次交还焦点。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
+- `activation_method=panel_handoff` 表示已从空面板切到指定窗口。被阻止时查看 `panel_release_guard`。`uia_handoff` 表示已从经过核验的上一步窗口交接。`uia_desktop` 表示从已确认解锁且没有前台窗口的桌面激活目标。
+- UI 自动化激活窗口时，Windows 可能更新最后输入时间。桥接只接受紧邻已核对的焦点切换、目标完全匹配且随后保持稳定的变化。正式提问前有原生命令及结果时，还允许指针准确回到任务开始时的位置。坐标只在任务内存中比较，不写入日志。短时间内发生在相同位置、未留下其他状态变化的人工输入可能无法区分。执行期间请留出键鼠。
+- `reply_focus_settled` 表示展开时输入时间发生变化且通过了检查。中断时可查看 `reply_focus_guard` 和 `reply_focus_return`。后者为 `target` 才表示写入前中断时已观察到目标恢复前台。焦点恢复不代表答案提交或任务完成。
+
+Skydive 提交后收起面板时，Windows 可能把焦点交给桌面或任务栏。桥接在观察到原生任务开始时检查前台。若目标已经在前台，桥接不再激活它。若前台仍是原面板或系统桌面、任务栏，桥接通常只在提交后 450 毫秒内尝试一次交还焦点。已提交补充、原任务仍在执行、存在唯一停止按钮、输入区为空且前台为原面板或暂时为空时，允许延长至 850 毫秒。发现新输入、其他应用在前台、目标变化、取消或接管时跳过。文件资源管理器窗口不属于桌面或任务栏。
 
 - `desktop_state=no_foreground` 表示 Windows 没有前台窗口，且已确认当前桌面接收输入、会话连接并已解锁。此时允许激活已匹配目标。面板收起后若仍满足目标和输入核对条件，`focus_handoff=foreground_return` 表示系统接受了交还焦点的请求。保护桌面、断线、锁屏或状态不明时禁止操作。
 - `input_state` 区分近期输入（recent）、按键或鼠标按钮按住（held）、时钟变化（clock_changed）、无法读取（unavailable）和空闲（idle）。不返回具体按键。
@@ -204,7 +214,11 @@ python qa\feature_checks.py
 
 ~~~powershell
 .\build.ps1 -Tests
+python -B qa\feature_checks.py --live --from-panel
+python -B qa\feature_checks.py --live --session live --click-first
 python -B qa\feature_checks.py --live --session live --interrupt-exe .\dist\InterruptedReplyFixture.exe
 ~~~
 
-测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.14.2`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。
+`--from-panel` 在需要时用测试构建 `PanelSetupFixture.exe` 打开空面板，在写入前退出，然后由正式桥接接手。`--click-first` 加测原生点击输入框后再提问的场景。`--interrupt-exe` 在面板展开后、写入前中断，并由单独的正式桥接连接核对停止回执。三个命令都会使用真实桌面，只在用户授权的独立测试时段运行。
+
+测试构建的 `ResidentFixture.exe` 和 `GoalFixture.exe` 只用于临时模拟库。部署时只使用 `SkydiveMCP.exe` 和随附许可。Windows 重启后应先只读确认 `bridge_version=1.14.3`、`ui_access=true` 和 `result_store=true`。之后在用户允许的临时窗口验证真实任务、问题回读和本地通知。单次离线延迟不能代表桌面执行速度。

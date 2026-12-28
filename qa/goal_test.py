@@ -16,13 +16,18 @@ class Client:
     def __init__(self, p):
         self.p = p
         self.responses = queue.Queue()
+        self.closed = threading.Event()
         self.progress = []
         self.out = {}
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
-        for line in self.p.stdout:
-            self.responses.put(json.loads(line))
+        try:
+            for line in self.p.stdout:
+                self.responses.put(json.loads(line))
+        finally:
+            self.closed.set()
+            self.responses.put(None)
 
     def send(self, n, method, **params):
         msg = dict(jsonrpc="2.0", id=n, method=method, params=params)
@@ -35,6 +40,8 @@ class Client:
         end = time.monotonic() + timeout
         while n not in self.out:
             msg = self.responses.get(timeout=max(0, end - time.monotonic()))
+            if msg is None:
+                raise ConnectionError(f"Bridge closed before response {n}, inspect the original receipt")
             if msg.get("method") == "notifications/progress":
                 self.progress.append(msg["params"])
                 continue
@@ -50,7 +57,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.14.2"
+    assert init["serverInfo"]["version"] == "1.14.3"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -439,8 +446,12 @@ def exercise(p, db, tmp):
     assert not question["finished"] and question["steer_ready"]
     assert steer(active)["state"] == "question_changed"
     assert steer(active, question_id="0"*32)["state"] == "question_changed"
-    assert steer(active, question_id=question["question_id"],instruction="row 5")["steer_accepted"]
-    watch(active, lambda x: x.get("steer_state") == "submitted")
+    (tmp/"check-reply.flag").touch()
+    try:
+        assert steer(active, question_id=question["question_id"],instruction="row 5")["steer_accepted"]
+        watch(active, lambda x: x.get("steer_state") == "submitted")
+    finally:
+        (tmp/"check-reply.flag").unlink()
     update = json.loads(changes.read_bytes().splitlines()[3])
     assert "row 5" in update["prompt"] and "保持本任务活动" in update["prompt"] and "缺信息就停" not in update["prompt"]
     link(13, update)

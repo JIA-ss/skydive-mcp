@@ -172,11 +172,16 @@ namespace SkydiveBridge {
         approved=false;sentAt=Stopwatch.GetTimestamp();
         Data["steer_revision"]=revision;Data["steer_ready"]=false;Data["steer_state"]=state="accepted";
         Data.Remove("steer_linked_ms");
-        job.PostChange(new Change{Number=revision,Text=text,Start=sentAt});
+        bool acted=Convert.ToInt32(Json.Get(Data,"native_commands"))>0&&Convert.ToInt32(Json.Get(Data,"native_results"))>0;
+        job.PostChange(new Change{Number=revision,Text=text,Start=sentAt,Answer=answering!=null,Acted=acted});
         return new D{{"ok",true},{"state","accepted"},{"steer_accepted",true},{"job_id",job.Token},
             {"steer_revision",revision},{"retry_safe",false},{"next_action","wait_for_event"}};
     }
     internal bool Approve(int n){
+        // Recheck the same unanswered question before staging. Only the
+        // subsequent numbered commit may consume this revision.
+        if(n==Job.ReplyCheck)return answering!=null&&state=="accepted"&&!approved&&
+            Change.Fresh(sentAt)&&CheckNow()&&Change.Fresh(sentAt);
         if(approved||n!=revision||state!="accepted"||!Change.Fresh(sentAt)||!CheckNow()||!Change.Fresh(sentAt))return false;
         approved=true;return true;
     }
@@ -221,6 +226,7 @@ namespace SkydiveBridge {
  // Only the ordinary-permission parent reads the task database.
  internal sealed class Change {
     internal int Number;
+    internal bool Answer,Acted;
     internal long Start;
     internal string Text;
     internal static bool Fresh(long ticks){
@@ -228,14 +234,14 @@ namespace SkydiveBridge {
         return ticks>0&&delta>=0&&delta<=Stopwatch.Frequency*3;
     }
     internal string Frame(){
-        return "+"+Json.Make(new{n=Number,text=Text,ticks=Start});
+        return "+"+Json.Make(new{n=Number,text=Text,ticks=Start,answer=Answer,acted=Acted});
     }
     internal static Change Parse(string frame){
         if(frame.Length>3500)throw new ApplicationException("invalid_change");
         D d=Json.Parse(frame.Substring(1));
         long start;
         if(!Int64.TryParse(Convert.ToString(Json.Get(d,"ticks")),out start)||!Fresh(start))throw new ApplicationException("expired_change");
-        return new Change{Number=Json.Number(d,"n",0,1,LiveSession.MaxChanges),Text=Json.Str(d,"text"),Start=start};
+        return new Change{Number=Json.Number(d,"n",0,1,LiveSession.MaxChanges),Text=Json.Str(d,"text"),Start=start,Answer=Runner.Bool(d,"answer"),Acted=Runner.Bool(d,"acted")};
     }
     internal static string Error(string status){
         switch(status){

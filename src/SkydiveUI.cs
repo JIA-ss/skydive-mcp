@@ -105,6 +105,7 @@ namespace SkydiveBridge {
     string cleanup="none";
     bool handedBack;
     uint? inputStamp;
+    System.Drawing.Point? taskOrigin;
     long submittedAt,panelWait;
     string handoff;
     long handoffMs=-1,observedMs=-1;
@@ -117,8 +118,12 @@ namespace SkydiveBridge {
        result["panel_input"]=background?"background_uia":original!=IntPtr.Zero?"focused":"none";
        result["panel_cleanup"]=cleanup;
        if(panelWait>0)result["panel_wait_ms"]=panelWait;
+       foreach(var key in new[]{"panel_released","panel_release_ms","panel_release_guard","reply_focus_return"})
+           if(Debug.ContainsKey(key))result[key]=Debug[key];
        result["panel_expanded"]=Debug.ContainsKey("expanded");
        if(handoff!=null){result["focus_handoff"]=handoff;result["handoff_ms"]=handoffMs;}
+       if(Debug.ContainsKey("reply_focus_guard"))result["reply_focus_guard"]=Debug["reply_focus_guard"];
+       if(Debug.ContainsKey("reply_focus_settled"))result["reply_focus_settled"]=true;
        if(observedMs>=0)result["target_foreground_ms"]=observedMs;
        if(Debug.ContainsKey("last_notice"))result["last_panel_notice"]=Debug["last_notice"];
        if(Debug.ContainsKey("input"))result["input_method"]=Debug["input"];
@@ -162,11 +167,76 @@ namespace SkydiveBridge {
            Native.Rect b;Native.GetWindowRect(h,out b);return b.W>275&&b.H>60;
         });
     }
+    internal static bool EmptyPanel(ViewState s,bool sameHost){
+       return sameHost&&!s.Busy&&!s.Voice&&!s.Error&&!LiveSession.Blocked(s.Notice)&&s.Value==""&&s.Stop==null;
+    }
+    bool CanLeave(PanelView view,ViewState s){
+       return view.pid==pid&&view.root==target.PanelWindow&&view.IsFocused&&
+           s.Editor!=null&&EmptyPanel(s,s.EditorHost==view.root)&&s.Editor.Current.ProcessId==pid&&
+           s.Editor.Current.HasKeyboardFocus&&ViewState.Read(s.Editor)=="";
+    }
+    internal static bool WaitForTarget(Func<IntPtr> front,IntPtr source,IntPtr destination,Func<bool> keepWaiting,Action pause){
+       for(;;){
+          var window=front();
+          if(window==destination)return true;
+          if((window!=source&&window!=IntPtr.Zero)||!keepWaiting())return false;
+          pause();
+       }
+    }
+    // A successful foreground request can be asynchronous. Wait through a
+    // temporary absence of a foreground window without sending more actions.
+    bool LeaveComposer(IntPtr source,uint? stamp,Func<bool> ready,string guard){
+       Func<bool> valid=()=>!job.Cancelled&&Native.ActiveDesktop()&&Native.ProcessId()==pid&&
+           target.ReadyToSend()&&Native.IsWindowEnabled(target.Handle)&&Native.NormalKeys();
+       if(!ready()||!valid()||Native.GetForegroundWindow()!=source||Native.InputStamp()!=stamp)return false;
+       bool accepted=Native.SetForegroundWindow(target.Handle);
+       if(!accepted&&Native.GetForegroundWindow()==source){
+          var window=AutomationElement.FromHandle(target.Handle);
+          if(window.Current.ProcessId!=target.Pid||!ready()||!valid())return false;
+          var transfer=new FocusTransfer(source,stamp);
+          if(job.Cancelled||Native.GetForegroundWindow()!=source||Native.InputStamp()!=stamp||!Native.NormalKeys())return false;
+          transfer.FocusPanelTarget(window);
+          if(Native.InputStamp()!=stamp&&!transfer.Settle(target.Handle,valid,ref stamp)){
+             Debug[guard]=transfer.Guard;return false;
+          }
+       }
+       var wait=Stopwatch.StartNew();
+       if(!WaitForTarget(Native.GetForegroundWindow,source,target.Handle,
+          ()=>wait.ElapsedMilliseconds<1200&&!job.Cancelled&&Native.InputStamp()==stamp&&Native.NormalKeys(),
+          ()=>Thread.Sleep(12)))return false;
+       return valid()&&Native.GetForegroundWindow()==target.Handle&&Native.InputStamp()==stamp;
+    }
+    bool ReleasePanel(PanelView view,ViewState state){
+       var clock=Stopwatch.StartNew();
+       var source=target.PanelWindow;
+       var stamp=target.PanelStamp;
+       try{
+          Debug["panel_release_guard"]="panel_changed";
+          if(isTest||job.CheckHandoff||target.PanelOwner!=pid||!CanLeave(view,state)||
+             !QuickRun.InputIdle(stamp,unchecked((uint)Environment.TickCount),Native.NormalKeys()))return false;
+          Func<bool> ready=delegate{
+             if(Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=source)return false;
+             var panel=PanelView.Get(pid);
+             var current=ViewState.Capture(panel);
+             return CanLeave(panel,current)&&Automation.Compare(current.Editor,state.Editor);
+          };
+          Debug["panel_release_guard"]="foreground_unconfirmed";
+          if(!LeaveComposer(source,stamp,ready,"panel_release_guard"))return false;
+          Debug.Remove("panel_release_guard");Debug["panel_released"]=true;
+          return true;
+       }catch{return false;}
+       finally{Debug["panel_release_ms"]=clock.ElapsedMilliseconds;}
+    }
     public string Prepare(){
        var v=PanelView.Get();pid=v.pid;
        if(pid==0)return "skydive_not_running";
        if(!Native.Compatible(pid))return "integrity_mismatch";
        var st=ViewState.Capture(v);
+       if(target!=null&&target.PanelWindow!=IntPtr.Zero){
+           if(!ReleasePanel(v,st))return "target_not_foreground";
+           v=PanelView.Get(pid);st=ViewState.Capture(v);
+           if(v.pid!=pid||Native.GetForegroundWindow()!=target.Handle)return "target_not_foreground";
+       }
        if(job.CheckHandoff&&st.Busy){
            // The elevated panel is only visible here. Never expand it while a
            // preceding task is winding down, and never wait out changed input.
@@ -203,7 +273,9 @@ namespace SkydiveBridge {
               Thread.Sleep(16);
            }while(expand.ElapsedMilliseconds<600);
        }
+#if !SKYDIVE_PANEL_FIXTURE
        if(CanCompose(v,st)){background=true;return null;}
+#endif
        if(!v.IsFocused){
            if(!TargetStillSelected()||job.Cancelled)return "target_not_foreground";
            var host=Host(pid);
@@ -237,7 +309,13 @@ namespace SkydiveBridge {
        if(st.Editor!=null&&!st.Editor.Current.HasKeyboardFocus)return "edit_not_focused";
        if(st.Editor==null||st.Value==null)return "editor_not_readable";
        original=v.root;
+#if SKYDIVE_PANEL_FIXTURE
+       // Only this test binary leaves a checked empty panel in front.
+       // Exit before Stage so no instruction is written or submitted.
+       return "test_panel_ready";
+#else
        return null;
+#endif
     }
     bool Matches(PanelView v){return v.pid==pid&&SafeHost(v)&&v.root==original;}
     public string Stage(string text){
@@ -284,29 +362,64 @@ namespace SkydiveBridge {
        var v=PanelView.Get(pid);
        var s=ViewState.Capture(v);
        if(!s.Busy||s.Stop==null||s.Error||s.Voice||LiveSession.Blocked(s.Notice)||!String.IsNullOrEmpty(s.Value))return "not_available";
-#if SKYDIVE_INTERRUPT_REPLY
-       // Only the separate live test binary interrupts the reply before opening
-       // the editor. The normal bridge must recover the original receipt itself.
-       if(job.Goal.Mode=="live")return "not_available";
-#endif
        if(Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
           !Native.NormalKeys()||!Native.ActiveDesktop())return "target_not_ready";
+       // Let any preceding native action finish before opening the editor.
+       if(change.Answer){
+          var prior=Native.InputStamp();
+          Thread.Sleep(125);
+          if(!prior.HasValue||prior!=Native.InputStamp()||!current()||!Native.NormalKeys()||
+             Native.GetForegroundWindow()!=target.Handle||!target.ReadyToSend()){
+             Debug["reply_focus_guard"]="before_open";return "input_changed";
+          }
+       }
        var stamp=Native.InputStamp();
        if(!stamp.HasValue||!Native.Compatible(pid)||Native.ProcessId()!=pid)return "input_changed";
+       FocusTransfer transfer=null;
        if(s.Editor==null){
           object expand;
           if(!s.Collapsed||s.Expand==null||s.Expand.Current.ProcessId!=pid||!s.Expand.Current.IsEnabled||
              !s.Expand.TryGetCurrentPattern(InvokePattern.Pattern,out expand))return "not_expandable";
           if(job.Cancelled||!current()||Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=target.Handle)return "interrupted";
+          if(change.Answer)transfer=new FocusTransfer(target.Handle,stamp,change.Acted?taskOrigin:null);
           ((InvokePattern)expand).Invoke();
        }
        var timer=Stopwatch.StartNew();
        bool requested=false,focused=false;
+       uint? changed=null;
        do{
           v=PanelView.Get(pid);s=ViewState.Capture(v);
           if(job.Cancelled||v.pid!=pid||job.NativeState!="pending"||s.Voice||s.Error||!String.IsNullOrEmpty(s.Value)||
              !TargetStillSelected(true)||LiveSession.Blocked(s.Notice))return "change_during_open";
-          if(!Native.NormalKeys()||Native.InputStamp()!=stamp)return "input_changed";
+          if(!Native.NormalKeys())return "input_changed";
+          var observed=Native.InputStamp();
+          if(observed!=stamp||changed.HasValue){
+             if(transfer==null||!current()||!observed.HasValue||changed.HasValue&&observed!=changed){
+                Debug["reply_focus_guard"]=changed.HasValue?"multiple_changes":"unexpected_input";return "input_changed";
+             }
+             changed=observed;
+             // Expansion may activate the panel before the editor is present.
+             // Never issue another activation while a change is unresolved.
+             if(s.Editor==null||!v.IsFocused||v.root!=s.EditorHost||!s.Editor.Current.HasKeyboardFocus){
+                if(timer.ElapsedMilliseconds>=180){Debug["reply_focus_guard"]=s.Editor==null?"missing_editor":"editor_focus";return "input_changed";}
+                Thread.Sleep(12);continue;
+             }
+             IntPtr destination=s.EditorHost;
+             var editor=s.Editor;
+             Func<bool> exact=delegate{
+                if(!current()||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
+                var panel=PanelView.Get(pid);
+                if(!panel.IsFocused||panel.root!=destination||panel.pid!=pid)return false;
+                var snapshot=ViewState.Capture(panel);
+                return snapshot.Editor!=null&&snapshot.EditorHost==destination&&snapshot.Editor.Current.HasKeyboardFocus&&
+                    Automation.Compare(editor,snapshot.Editor)&&snapshot.Value==""&&snapshot.Busy&&snapshot.Stop!=null&&
+                    !snapshot.Error&&!snapshot.Voice&&!LiveSession.Blocked(snapshot.Notice);
+             };
+             if(!transfer.Settle(destination,exact,ref stamp)||stamp!=changed){
+                Debug["reply_focus_guard"]=transfer.Guard;return "input_changed";
+             }
+             changed=null;transfer=null;Debug["reply_focus_settled"]=true;
+          }
           if(s.Editor!=null&&s.EditorHost!=IntPtr.Zero&&s.Value==""){
              if(v.IsFocused&&v.root==s.EditorHost&&s.Editor.Current.HasKeyboardFocus)break;
              // Expansion may activate the editor asynchronously. Give the
@@ -315,6 +428,7 @@ namespace SkydiveBridge {
                 Native.Pid(s.EditorHost)==pid&&Native.IsWindowVisible(s.EditorHost)&&
                 Native.InputStamp()==stamp){
                 requested=true;
+                if(change.Answer&&transfer==null)transfer=new FocusTransfer(target.Handle,stamp,change.Acted?taskOrigin:null);
                 Native.SetForegroundWindow(s.EditorHost);
              }else if(!focused&&timer.ElapsedMilliseconds>=180&&Native.GetForegroundWindow()==s.EditorHost&&
                       v.root==s.EditorHost&&!s.Editor.Current.HasKeyboardFocus&&current()&&Native.InputStamp()==stamp){
@@ -325,12 +439,21 @@ namespace SkydiveBridge {
        }while(timer.ElapsedMilliseconds<580);
        if(!v.IsFocused||s.Editor==null||s.Value!=""||s.EditorHost!=v.root||!s.Editor.Current.HasKeyboardFocus)return "no_editor";
        if(!s.Busy||s.Stop==null)return "not_busy";
+       if(change.Answer){
+          if(!job.Confirm(Job.ReplyCheck)){Debug["reply_focus_guard"]="question_changed";return "input_changed";}
+          releaseHost=v.root;releaseStamp=stamp;releaseEditor=s.Editor;
+#if SKYDIVE_INTERRUPT_REPLY
+          // Exercise cleanup after expansion, without writing any answer.
+          return "not_available";
+#endif
+       }
        object pat;
        if(!s.Editor.TryGetCurrentPattern(ValuePattern.Pattern,out pat)||((ValuePattern)pat).Current.IsReadOnly)return "no_value_pattern";
        IntPtr host=v.root;
        int[] identity=s.Editor.GetRuntimeId();
        if(job.Cancelled||!current()||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||!v.IsFocused||
           Native.InputStamp()!=stamp||ViewState.Read(s.Editor)!="")return "interrupted";
+       releaseEditor=null;
        adjustHost=host;adjustId=identity;adjustStamp=stamp;adjusting=text;
        ((ValuePattern)pat).SetValue(text);
        for(int n=0;n<3;n++){
@@ -350,11 +473,34 @@ namespace SkydiveBridge {
        inputStamp=Native.InputStamp();handoff=null;observedMs=-1;
        return "submitted";
     }
+    // Before staging, an interrupted reply may leave our empty composer in
+    // front. The original question and the exact UIA editor must still match.
+    IntPtr releaseHost;
+    uint? releaseStamp;
+    AutomationElement releaseEditor;
+    void ReturnAfterOpen(){
+       try{
+          Debug["reply_focus_return"]="skipped";
+          Func<bool> ready=delegate{
+             if(job.Cancelled||job.NativeState!="pending"||Native.GetForegroundWindow()!=releaseHost||
+                Native.InputStamp()!=releaseStamp||!job.Confirm(Job.ReplyCheck))return false;
+             var panel=PanelView.Get(pid);
+             var state=ViewState.Capture(panel);
+             return panel.IsFocused&&panel.root==releaseHost&&state.EditorHost==releaseHost&&state.Editor!=null&&
+                 Automation.Compare(releaseEditor,state.Editor)&&state.Editor.Current.HasKeyboardFocus&&
+                 state.Value==""&&state.Busy&&state.Stop!=null&&!state.Voice&&!state.Error&&!LiveSession.Blocked(state.Notice)&&
+                 job.NativeState=="pending"&&ViewState.Read(state.Editor)==""&&panel.IsFocused;
+          };
+          if(LeaveComposer(releaseHost,releaseStamp,ready,"reply_focus_return"))Debug["reply_focus_return"]="target";
+       }catch{Debug["reply_focus_return"]="unknown";}
+       finally{releaseEditor=null;}
+    }
     string adjusting;
     bool ContinueJob(Change change){
        string state="unconfirmed";
        try{state=Append(change);}
        catch{ /* No retry after an uncertain editor operation. */ }
+       if(releaseEditor!=null)ReturnAfterOpen();
        if(adjusting!=null){
           // A failed confirmation can leave our own draft. Clear only an exact
           // unchanged match in the still focused original composer.
@@ -384,6 +530,7 @@ namespace SkydiveBridge {
        var v=PanelView.Get();var st=ViewState.Capture(v);
        if(job.Cancelled||v.pid!=pid||!CanEdit(v,st)||st.Busy||st.Voice||!TargetStillSelected())throw new ApplicationException("unsafe_to_submit");
        if(st.Value!=draft||ViewState.Read(st.Editor)!=draft)throw new ApplicationException("draft_changed");
+       taskOrigin=FocusTransfer.Position();
        object p;
        if(st.SubmitButton!=null&&st.SubmitButton.Current.IsEnabled&&st.SubmitButton.TryGetCurrentPattern(InvokePattern.Pattern,out p)){
           posting();((InvokePattern)p).Invoke();Debug["commit"]="button";
@@ -393,8 +540,8 @@ namespace SkydiveBridge {
        inputStamp=Native.InputStamp();
     }
     internal static bool MayReturnFocus(bool eligible,bool sameTarget,bool interrupted,
-        uint? stamp,uint? now,long delay){
-       return eligible&&sameTarget&&!interrupted&&stamp.HasValue&&stamp==now&&delay>=0&&delay<=450;
+        uint? stamp,uint? now,long delay,bool acceptedReply=false){
+       return eligible&&sameTarget&&!interrupted&&stamp.HasValue&&stamp==now&&delay>=0&&delay<=(acceptedReply?850:450);
     }
     // Collapse can reactivate the exact window that was in front before
     // this job acquired the target. Allow one immediate correction only
@@ -411,8 +558,11 @@ namespace SkydiveBridge {
           handoffMs=elapsed;
           if(front==target.Handle){handoff="native";return;}
           bool missing=front==IntPtr.Zero;
+          bool accepted=revision>0&&job.NativeState=="pending"&&(missing||front==original)&&s.Busy&&
+              s.Stop!=null&&String.IsNullOrEmpty(s.Value)&&!LiveSession.Blocked(s.Notice);
+          long limit=accepted?850:450;
           if(missing){
-             if(elapsed>450||job.Cancelled||s.Voice||s.Error||inputStamp!=Native.InputStamp()||
+             if(elapsed>limit||job.Cancelled||s.Voice||s.Error||inputStamp!=Native.InputStamp()||
                 Native.DesktopState()!="no_foreground"){handoff="no_foreground";return;}
              if(!s.Busy||elapsed<60)return;
           }
@@ -431,7 +581,7 @@ namespace SkydiveBridge {
               (!missing&&!Native.IsWindowEnabled(front))||!Native.ActiveDesktop();
           var stamp=Native.InputStamp();
           if(!MayReturnFocus(Native.GetForegroundWindow()==front,valid,interrupted,inputStamp,
-                             stamp,job.Age.ElapsedMilliseconds-submittedAt)){
+                             stamp,job.Age.ElapsedMilliseconds-submittedAt,accepted)){
              handoff=stamp!=inputStamp?"new_input":"skipped";return;
           }
           if(job.Cancelled||(missing&&Native.DesktopState()!="no_foreground")||(initial&&!target.IsPrior(front))||Native.GetForegroundWindow()!=front||Native.InputStamp()!=inputStamp){

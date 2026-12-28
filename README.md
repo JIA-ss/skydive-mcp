@@ -9,7 +9,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**[Download for macOS](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-macos-arm64.zip)** · **[Download for Windows](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.14.2/skydive-mcp-1.14.2-windows-x64.zip)** · [Windows v1.14.2 notes and checksums](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.14.2) · [macOS v1.13.9 release notes and checksums](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.9)
+**[Download for macOS](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.13.9/skydive-mcp-1.13.9-macos-arm64.zip)** · **[Download for Windows](https://github.com/JIA-ss/skydive-mcp/releases/download/v1.14.3/skydive-mcp-1.14.3-windows-x64.zip)** · [Windows v1.14.3 notes and checksums](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.14.3) · [macOS v1.13.9 release notes and checksums](https://github.com/JIA-ss/skydive-mcp/releases/tag/v1.13.9)
 
 </div>
 

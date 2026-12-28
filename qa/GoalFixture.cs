@@ -42,6 +42,8 @@ namespace SkydiveBridge {
         if(stopped)return "idle";
         if(goal.Mode!=null&&job.SteeringOpen){
             var change=job.TakeChange();
+            if(change!=null&&File.Exists("check-reply.flag")&&(!change.Answer||!job.Confirm(Job.ReplyCheck)))
+                throw new ApplicationException("unbound_reply");
             if(change!=null&&job.Confirm(change.Number)){
                 var message=new{prompt=goal.Continuation(change.Text,change.Number),tag=goal.Tag};
                 File.AppendAllText("changes.jsonl",Json.Make(message)+"\n",new UTF8Encoding(false));

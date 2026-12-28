@@ -98,6 +98,15 @@ namespace SkydiveBridge {
        if(before==IntPtr.Zero&&Native.DesktopState()!="no_foreground")return false;
        if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
           !stamp.HasValue||stamp!=Native.InputStamp()||Native.GetForegroundWindow()!=before)return false;
+       // An ordinary process cannot inspect the elevated panel's draft.
+       // Leave activation to the authenticated panel side before staging.
+       if(job.PanelPid>0&&Native.Pid(before)==job.PanelPid&&Native.IsSkydive(job.PanelPid)){
+          method="panel_pending";
+          if(job.CheckHandoff||job.OriginalTarget==null||Native.Class(before)!="WinUIDesktopWin32WindowClass"||
+             !QuickRun.InputIdle(stamp,unchecked((uint)Environment.TickCount),Native.NormalKeys()))return false;
+          target.PanelWindow=before;target.PanelOwner=job.PanelPid;target.PanelStamp=stamp;
+          return true;
+       }
        method="foreground";
        if(Native.SetForegroundWindow(target.Handle))WaitForChange(before,job,180);
        if(Native.GetForegroundWindow()==before&&!job.Cancelled&&Native.NormalKeys()&&target.ReadyToSend()
@@ -108,8 +117,20 @@ namespace SkydiveBridge {
              var element=System.Windows.Automation.AutomationElement.FromHandle(target.Handle);
              if(job.Cancelled||!Native.NormalKeys()||Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=before)return false;
              method="uia";
+             bool vacant=before==IntPtr.Zero&&!job.CheckHandoff&&Native.DesktopState()=="no_foreground"&&
+                 QuickRun.InputIdle(stamp,unchecked((uint)Environment.TickCount),Native.NormalKeys());
+             var transfer=vacant||job.CheckHandoff&&job.PreviousStep!=null&&job.PreviousStep.OwnsWindow(before)?
+                 new FocusTransfer(before,stamp,null,vacant):null;
+             if(job.Cancelled||!target.ReadyToSend()||Native.GetForegroundWindow()!=before||
+                !Native.NormalKeys()||!Native.ActiveDesktop()||Native.InputStamp()!=stamp)return false;
              element.SetFocus();
-             if(Native.InputStamp()!=stamp){method="uia_input_changed";return false;}
+             if(Native.InputStamp()!=stamp){
+                if(transfer==null||!transfer.Settle(target.Handle,()=>!job.Cancelled&&target.ReadyToSend()&&
+                    Native.IsWindowEnabled(target.Handle)&&(vacant||job.PreviousStep.OwnsWindow(before)),ref stamp)){
+                   method="uia_input_changed";return false;
+                }
+                method=vacant?"uia_desktop":"uia_handoff";
+             }
           }catch{}
           WaitForChange(before,job,200);
        }
@@ -230,6 +251,10 @@ namespace SkydiveBridge {
           result["panel_launch"]=launch;
           result["armed_ms"]=armed;
           result["focused_editor_hint"]=q.FocusedEntry;
+          if(method=="panel_pending"){
+             method=true.Equals(Json.Get(result,"panel_released"))?"panel_handoff":"panel_blocked";
+             if(result.ContainsKey("panel_release_ms"))activateMs+=Convert.ToInt64(result["panel_release_ms"]);
+          }
           result["activation_method"]=method;
           result["activate_ms"]=activateMs;
           if(trace!=null)result["focus_trace"]=trace.Report();
@@ -394,8 +419,8 @@ namespace SkydiveBridge {
         for(;;){
             string line=await input.ReadLineAsync().ConfigureAwait(false);
             if(String.IsNullOrEmpty(line))return line;
-            if(line=="?9"||line=="?10"){
-                Interlocked.Exchange(ref job.GetApproval,line=="?9"?Job.StopCheck:Job.HandoffCheck);
+            if(line=="?9"||line=="?10"||line=="?11"&&job.Goal!=null){
+                Interlocked.Exchange(ref job.GetApproval,line=="?9"?Job.StopCheck:line=="?10"?Job.HandoffCheck:Job.ReplyCheck);
                 job.Wake();continue;
             }
             if(line[0]=='?'&&job.Goal!=null&&line.Length==2&&line[1]>='1'&&line[1]<='8'){
@@ -417,6 +442,7 @@ namespace SkydiveBridge {
                if(job.CheckHandoff)payload["check_handoff"]=true;
                // Windows QPC provides the same monotonic time base for both processes.
                payload["started_ticks"]=job.StartedTicks;
+               if(target!=null)target.WritePanel(payload);
                if(target!=null&&target.Prior!=IntPtr.Zero){
                    payload["previous_window"]=target.Prior.ToInt64();
                    payload["previous_owner"]=target.PriorPid;

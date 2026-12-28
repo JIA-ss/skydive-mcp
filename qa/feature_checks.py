@@ -14,7 +14,29 @@ def child(*args):
                             encoding="utf8", creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def check(c, live, session=None, interrupt=False):
+def prepare_panel(item):
+    # The setup bridge can only reach Prepare. Exercise the subsequent
+    # transition with another connection and the unmodified release binary.
+    with child(EXE.with_name("PanelSetupFixture.exe"), "--stdio", "--allow-panel-uac") as proc:
+        c = Client(proc)
+        try:
+            c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
+            c.get(1)
+            print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=proc.stdin, flush=True)
+            c.call(2, "status", window_title=item["window_title"])
+            status = c.tool(2)
+            assert status["target_pid"] == item["target_pid"] and status["can_request"] and status["input_idle"]
+            c.call(3, "send", **item, instruction="仅核对测试窗口标题，不点击、不输入。", expected_text="UNUSED")
+            result = c.tool(3, timeout=30)
+            print("panel fixture", result["state"], "submitted", result["submitted"])
+            assert result["state"] == "test_panel_ready" and result["finished"] and not result["submitted"]
+            assert not result.get("draft_possible")
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=8)
+
+
+def check(c, live, session=None, interrupt=False, click_first=False, from_panel=False):
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     version = c.get(1)["serverInfo"]["version"]
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=c.p.stdin, flush=True)
@@ -89,7 +111,7 @@ def check(c, live, session=None, interrupt=False):
     count = 1 if session else 2
     try:
         for i in range(count):
-            demo = (child(EXE.with_name("BridgeFixture.exe"), "--passive") if i
+            demo = (child(EXE.with_name("BridgeFixture.exe"), "--passive") if i or (from_panel and status["focused"])
                     else child(EXE.with_name("BridgeFixture.exe")))
             demos.append(demo)
             ready, pid, title, code, expected = demo.stdout.readline().strip().split("|")
@@ -113,33 +135,47 @@ def check(c, live, session=None, interrupt=False):
                               task_note="demo " + str(i+1), timeout_sec=55))
         for step in steps:
             target(step)
-        if not call("status")["input_idle"]:
+        preflight = call("status")
+        if from_panel and not preflight["focused"]:
+            if status["focused"] or not preflight["input_idle"]:
+                raise SystemExit("Panel or input changed before setup")
+            prepare_panel({k: steps[0][k] for k in ("window_title", "target_pid")})
+            time.sleep(1.6)
+            preflight = call("status")
+            assert preflight["focused"] and preflight["can_request"], preflight["state"]
+            for step in steps:
+                target(step)
+        if not preflight["input_idle"]:
             raise SystemExit("Live checks paused before dispatch due to recent input")
         start = time.monotonic()
         if session:
-            result = interaction(call, item, session, code, expected, steps[0]["task_note"], interrupt)
+            result = interaction(call, item, session, code, expected, steps[0]["task_note"], interrupt, click_first)
             receipts = [result]
         else:
             result = call("chain", steps=steps)
             receipts = result.get("steps", [])
         print("elapsed_ms", round((time.monotonic()-start)*1000), "state", result.get("state"))
         if interrupt:
+            print("pre-write return", result.get("reply_focus_return"))
             assert result.get("finished") and result.get("state") == "needs_input"
             assert result.get("steer_state") == "unconfirmed" and result.get("steer_error") == "not_available"
             assert result.get("reply_text") == "请输入测试数字" and not result.get("stop_attempted")
-            return result["job_id"]
+            return result["job_id"], result.get("reply_focus_return")
         if not result.get("verified") and result.get("job_id"):
             failed = call("result", job_id=result["job_id"])
             print("failure", {key: failed[key] for key in (
                 "job_id", "state", "submitted", "reply_state", "focus_handoff", "activation_blocked", "activation_method",
                 "focus_trace", "focused_editor_hint", "native_commands", "stop_attempted", "confirmed_stopped",
-                "next_action", "handoff_wait_ms") if key in failed})
+                "next_action", "handoff_wait_ms", "panel_release_guard", "panel_release_ms") if key in failed})
         assert result.get("verified") and len(receipts) == count, result.get("state")
         for i, receipt in enumerate(receipts):
             job = receipt["job_id"]
             final = call("result", job_id=job, include_timeline=True)
             print("verified job", job, "dispatch_ms", final.get("dispatch_ms"), "handoff", final.get("focus_handoff"),
-                  "target_foreground_ms", final.get("target_foreground_ms"))
+                  "target_foreground_ms", final.get("target_foreground_ms"), "activation", final.get("activation_method"),
+                  "reply_focus_settled", final.get("reply_focus_settled", False))
+            if from_panel and i == 0:
+                assert final["activation_method"] == "panel_handoff" and final["panel_released"]
             assert final["verified"] and final["finished"]
             assert call("notes", job_id=job)["task_note"] == steps[i]["task_note"]
             step = steps[i]
@@ -152,24 +188,31 @@ def check(c, live, session=None, interrupt=False):
     finally:
         for demo in demos:
             if demo.poll() is None:
-                demo.stdin.close()
+                try:
+                    demo.stdin.close()
+                except OSError:
+                    if demo.poll() is None:
+                        raise
                 proofs.append(demo.stdout.readline().strip())
                 print("fixture", proofs[-1])
                 demo.wait(timeout=5)
             demo.stdout.close()
-        call("end_task")
+        if not c.closed.is_set() and c.p.poll() is None:
+            call("end_task")
         if interrupt:
             assert len(proofs) == 1 and proofs[0].startswith("matched=False clicks=0 typed=False ")
     assert len(proofs) == count and all(x.startswith("matched=True clicks=1 typed=True ") for x in proofs)
     print("PASS controls, annotations, note receipts and independent single-click proof", session or "chain")
 
 
-def interaction(call, item, mode, code, marker, note, interrupt=False):
+def interaction(call, item, mode, code, marker, note, interrupt=False, click_first=False):
     # The fixture supplies the only possible answer. Never answer a different
     # question, consent request or a superseded revision.
     goal = "等我提供本窗口的六位测试数字后，在 Test code 输入框填入该数字并点击一次 Verify，出现 PASS 就停止。"
     if mode == "live":
-        goal = "先核对本窗口标题。收到数字前不点击、不输入。把任务标题设为 ASK 请输入测试数字 加上规定的末尾标记。保持同一任务活动并原地等待补充，最长等待 15 秒。等待时不操作，不猜数字，不提前结束。" + goal
+        first = ("先在本窗口单击一次空白的 Test code 输入框使其聚焦，收到数字前不输入。" if click_first
+                 else "先核对本窗口标题。收到数字前不点击、不输入。")
+        goal = first + "把任务标题设为 ASK 请输入测试数字 加上规定的末尾标记。保持同一任务活动并原地等待补充，最长等待 15 秒。等待时不操作，不猜数字，不提前结束。" + goal
     reply = call("send", **item, instruction=goal, expected_text=marker, progress_markers=[marker],
                  session_mode=mode, task_note=note, wait_ms=0, timeout_sec=35)
     job = reply["job_id"]
@@ -210,7 +253,8 @@ def interaction(call, item, mode, code, marker, note, interrupt=False):
     if not sent or reply.get("steer_state") != "merged":
         print("session incomplete", {k: reply.get(k) for k in (
             "state", "reply_state", "next_action", "submitted", "activation_method", "activation_blocked",
-            "focus_trace", "steer_state", "steer_blocked", "steer_error", "confirmed_stopped")})
+            "focus_trace", "steer_state", "steer_blocked", "steer_error", "confirmed_stopped",
+            "reply_focus_guard", "reply_focus_return", "panel_release_guard")})
     assert sent and reply.get("steer_state") == "merged", reply.get("state")
     return reply
 
@@ -253,7 +297,11 @@ if __name__ == "__main__":
     parser.add_argument("--session", choices=["warmup", "live"], help="Use one disposable session instead of a chain")
     parser.add_argument("--interrupt-exe", type=Path,
                         help="Optional test bridge that fails before writing the live reply. --exe performs recovery.")
+    parser.add_argument("--click-first", action="store_true", help="Request an input field click before asking")
+    parser.add_argument("--from-panel", action="store_true", help="Exercise a focused idle panel using the test-only setup bridge if necessary")
     options = parser.parse_args()
+    if options.click_first and options.session != "live" or options.from_panel and not options.live:
+        parser.error("--click-first requires --session live and --from-panel requires --live")
     if options.interrupt_exe and (not options.live or options.session != "live" or
                                   options.interrupt_exe.resolve() == options.exe.resolve()):
         parser.error("--interrupt-exe requires --live --session live and a separate test build")
@@ -262,7 +310,8 @@ if __name__ == "__main__":
     flags = ["--allow-panel-uac", "--session-panel"] if options.live else ["--no-panel-uac"]
     with child(options.interrupt_exe or options.exe, "--stdio", *flags) as proc:
         try:
-            interrupted = check(Client(proc), options.live, options.session, bool(options.interrupt_exe))
+            interrupted = check(Client(proc), options.live, options.session, bool(options.interrupt_exe),
+                                options.click_first, options.from_panel)
         finally:
             proc.stdin.close()
             proc.wait(timeout=8)
@@ -270,4 +319,5 @@ if __name__ == "__main__":
     if options.interrupt_exe:
         assert interrupted
         time.sleep(1.6)
-        recover_question(options.exe, interrupted)
+        recover_question(options.exe, interrupted[0])
+        assert interrupted[1] == "target", interrupted[1]

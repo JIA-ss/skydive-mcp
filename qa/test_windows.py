@@ -12,6 +12,14 @@ class WindowsBridge(unittest.TestCase):
         subprocess.run([sys.executable, "-B", str(Path(__file__).with_name(script))],
                        check=True, timeout=120)
 
+    def test_disconnected_bridge_wakes_waiting_client(self):
+        from goal_test import Client
+        with subprocess.Popen([sys.executable, "-c", "pass"], stdout=subprocess.PIPE, text=True) as child:
+            client = Client(child)
+            with self.assertRaises(ConnectionError):
+                client.get(99, timeout=5)
+            self.assertTrue(client.closed.is_set())
+
     def test_receipt_recovery(self):
         self.check_script("resident_test.py")
 

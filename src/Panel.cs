@@ -8,6 +8,82 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
 namespace SkydiveBridge {
+ // Entering an explicitly requested window through UI Automation can advance
+ // LastInputInfo. Treat that as an activation boundary only while the exact
+ // destination takes focus. No new input is permitted after the boundary.
+ internal sealed class FocusTransfer {
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point position);
+    readonly IntPtr source;
+    readonly Point point;
+    internal static Point? Position(){
+       Point p;return GetCursorPos(out p)?(Point?)p:null;
+    }
+    readonly Point? origin;
+    Point expected;
+    readonly uint? initial;
+    readonly Stopwatch elapsed;
+    readonly bool started;
+    bool resolved;
+    internal string Guard="activation";
+    internal FocusTransfer(IntPtr source,uint? initial,Point? origin=null,bool emptyDesktop=false){
+       this.origin=origin;
+       this.source=source;this.initial=initial;
+       elapsed=Stopwatch.StartNew();
+       started=(source!=IntPtr.Zero||emptyDesktop&&Native.DesktopState()=="no_foreground")&&initial.HasValue&&Native.GetForegroundWindow()==source&&
+           Native.NormalKeys()&&GetCursorPos(out point)&&Native.InputStamp()==initial;
+    }
+    internal static bool CanSettle(bool started,bool transferred,bool exact,bool unmoved,bool released,
+                                   long delay,uint? initial,uint? after){
+       return started&&transferred&&exact&&unmoved&&released&&initial.HasValue&&after.HasValue&&
+              initial!=after&&delay>=0&&delay<=220;
+    }
+    bool Still(IntPtr window,uint? stamp){
+       Point pos;
+       return Native.NormalKeys()&&Native.GetForegroundWindow()==window&&Native.IsWindowEnabled(window)&&
+              Native.InputStamp()==stamp&&GetCursorPos(out pos)&&pos==expected;
+    }
+    // A synchronous UIA call can block before Windows starts activation.
+    // A long call requires a recent unchanged sample of the original panel.
+    long lastSource;
+    internal void FocusPanelTarget(System.Windows.Automation.AutomationElement element){
+       using(var observer=new Timer(delegate{
+          try{
+             long when=elapsed.ElapsedMilliseconds;
+             if(Native.GetForegroundWindow()==source&&Native.NormalKeys()&&Position()==point&&Native.InputStamp()==initial)
+                 Interlocked.Exchange(ref lastSource,when);
+          }catch{}
+       },null,0,25))element.SetFocus();
+    }
+    internal static long TransitionTime(long duration,long lastSource){
+       return duration>=0&&duration<=2600&&lastSource>=0&&lastSource<=duration?duration-lastSource:-1;
+    }
+    internal static bool AllowedPoint(Point current,Point before,Point? restored){
+       return current==before||restored.HasValue&&current==restored.Value;
+    }
+    internal bool Settle(IntPtr window,Func<bool> owns,ref uint? stamp){
+       if(resolved||initial!=stamp)return false;
+       resolved=true;
+       uint? current=Native.InputStamp();
+       Point pos;
+       bool unmoved=GetCursorPos(out pos)&&AllowedPoint(pos,point,origin);
+       expected=pos;
+       long last=Interlocked.Read(ref lastSource);
+       long delay=TransitionTime(elapsed.ElapsedMilliseconds,last);
+       Guard=!started?"source":!unmoved?"pointer":delay<0||delay>220?"late":"destination";
+       if(!CanSettle(started,window!=source&&window!=IntPtr.Zero,Native.GetForegroundWindow()==window,
+                     unmoved,Native.NormalKeys(),delay,initial,current))return false;
+       Guard="owner";
+       if(!Native.ActiveDesktop()||!owns())return false;
+       Guard="unstable";
+       var quiet=Stopwatch.StartNew();
+       do{
+          if(!Still(window,current))return false;
+          Thread.Sleep(12);
+       }while(quiet.ElapsedMilliseconds<90);
+       if(!owns()||!Native.ActiveDesktop()||!Still(window,current))return false;
+       stamp=current;return true;
+    }
+ }
  internal static partial class Native {
     [StructLayout(LayoutKind.Sequential)]internal struct GInfo {
       internal int size,flags;internal IntPtr active,focus,capture,menu,move,caret;internal Rect cr;

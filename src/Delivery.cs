@@ -129,6 +129,10 @@ namespace SkydiveBridge {
             }catch(ApplicationException ex){return LiveSession.Rejected(ex.Message);}
         }
     }
+    internal bool OwnsWindow(IntPtr window){
+        var prior=job.OriginalTarget;
+        return prior!=null&&prior.Handle==window&&prior.ReadyToSend()&&HandoffReady();
+    }
     internal bool HandoffReady(){
         try{
             lock(gate)using(var db=new TaskStore(TaskStore.Locate())){

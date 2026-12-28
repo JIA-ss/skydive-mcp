@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.14.2.0")]
-[assembly:AssemblyFileVersion("1.14.2.0")]
+[assembly:AssemblyVersion("1.14.3.0")]
+[assembly:AssemblyFileVersion("1.14.3.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -162,6 +162,7 @@ namespace SkydiveBridge {
     // receipt. Positive steering revisions occupy 1 through MaxChanges.
     internal const int StopCheck=9;
     internal const int HandoffCheck=10;
+    internal const int ReplyCheck=11;
     internal bool Confirm(int number){
         if(Events!=null)return Events.Approve(number);
         if(PanelMessage==null)return false;

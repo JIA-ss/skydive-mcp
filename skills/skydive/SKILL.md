@@ -31,13 +31,15 @@ On Windows, if status reports native_task_active, inspect the existing receipt a
 
 ## Platform capabilities
 
-Use the same 14-tool workflow on Windows 1.14.2 and macOS 1.13.9. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
+Use the same 14-tool workflow on Windows 1.14.3 and macOS 1.13.9. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
 
 On Mac, `execution_surface=shared_desktop` and `independent_input=false` mean that asynchronous work still shares the user's screen and input. If the user requires uninterrupted foreground use, stick to read-only checks or dedicated APIs. Do not activate a window, dispatch a task, start warmup or run a foreground self-test under that constraint. A mirrored screen does not isolate input.
 
 When `state=draft_unsubmitted`, report `submit_blocker`, preserve the draft and inspect the original job. `return_posted` only describes key delivery by the bridge. Require the matched native record to establish receipt. If `late_submission` is true, the original task was subsequently observed. Do not submit another copy or send another Return.
 
-On Windows 1.14.2, a failed pre-submit check preserves the draft. If `reply_state=not_submitted` and `draft_possible=true`, report `submit_blocker` and inspect before any further action. Do not resend. A cancellation acknowledgment is provisional. Only claim a confirmed stop when the finished receipt has `confirmed_stopped=true`. If a chain returns `handoff_changed` or `handoff_not_ready`, inspect the last step and never replay previous steps.
+Windows 1.14.3 can hand off from a verified empty Skydive panel at dispatch. When the user has authorized foreground work and the target and idle checks pass, leave that handoff to the bridge. Check `activation_method`, `panel_release_guard` and `reply_focus_return` on failure. Never replay a job because the bridge disconnected or its focus changed.
+
+On Windows 1.14.3, a failed pre-submit check preserves the draft. If `reply_state=not_submitted` and `draft_possible=true`, report `submit_blocker` and inspect before any further action. Do not resend. A cancellation acknowledgment is provisional. Only claim a confirmed stop when the finished receipt has `confirmed_stopped=true`. If a chain returns `handoff_changed` or `handoff_not_ready`, inspect the last step and never replay previous steps.
 
 ## Resident bridge
 

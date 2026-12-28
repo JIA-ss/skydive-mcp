@@ -204,6 +204,8 @@ namespace SkydiveBridge {
        Check("helper preserves continuation and scope",warm.Prompt()==helperWarm.Prompt()&&continuation==helperWarm.Continuation("具体范围",1));
        var frame=new Change{Number=1,Text="具体范围",Start=System.Diagnostics.Stopwatch.GetTimestamp()};
        var copy=Change.Parse(frame.Frame());
+       frame.Answer=frame.Acted=true;
+       Check("only a reply frame can request a question recheck",!copy.Answer&&!copy.Acted&&Change.Parse(frame.Frame()).Answer&&Change.Parse(frame.Frame()).Acted);
        Check("single bounded message",copy.Number==1&&copy.Text==frame.Text&&copy.Start==frame.Start&&!Change.Fresh(0)&&
           !Change.Fresh(frame.Start-System.Diagnostics.Stopwatch.Frequency*4));
        var demoGoal=new Requested{Demo=true,Title="Bridge Check 0001",Action="123456",Timeout=35,Tag="0123456789ABCDEF"};
@@ -295,6 +297,14 @@ namespace SkydiveBridge {
        Check("batch match is exact, one-based and unique",String.Join(",",indices)=="1,2,4");
        Check("open or collapsed panel never relaunched",!Runner.ShouldLaunch(true,false)&&!Runner.ShouldLaunch(false,true)&&!Runner.ShouldLaunch(true,true)&&Runner.ShouldLaunch(false,false));
        var h=new IntPtr(234);var other=new IntPtr(235);
+       Check("release requires a known empty editor on the same panel",
+          SkydiveUI.EmptyPanel(new ViewState{Value=""},true)&&!SkydiveUI.EmptyPanel(new ViewState{Value=""},false)&&
+          !SkydiveUI.EmptyPanel(new ViewState(),true)&&!SkydiveUI.EmptyPanel(new ViewState{Value=" "},true));
+       Check("never leave an active, voice, blocked or failed panel",
+          !SkydiveUI.EmptyPanel(new ViewState{Value="",Busy=true},true)&&
+          !SkydiveUI.EmptyPanel(new ViewState{Value="",Voice=true},true)&&
+          !SkydiveUI.EmptyPanel(new ViewState{Value="",Notice="safety_check"},true)&&
+          !SkydiveUI.EmptyPanel(new ViewState{Value="",Error=true},true));
        Check("background controls pinned to one host and PID",SkydiveUI.SamePanel(3,3,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,other,true)&&!SkydiveUI.SamePanel(3,4,h,h,h,true)&&!SkydiveUI.SamePanel(3,3,h,h,h,false));
        Check("shell handoff excludes Explorer windows and dialogs",Native.ShellClass("Shell_TrayWnd")&&
           Native.ShellClass("Progman")&&!Native.ShellClass("CabinetWClass")&&!Native.ShellClass("#32770"));
@@ -318,6 +328,40 @@ namespace SkydiveBridge {
        Check("only verified desktops may receive focus",Native.Interactive("no_foreground")&&Native.Interactive("foreground")&&
            !Native.Interactive("protected")&&!Native.Interactive("session_inactive")&&!Native.Interactive("inactive_desktop")&&!Native.Interactive("unknown"));
        Check("idle hint survives tick rollover",QuickRun.InputIdle(499,2000,true)&&QuickRun.InputIdle(UInt32.MaxValue-999,501,true));
+       Check("focus transfer requires one observed transition and an exact, quiet destination",
+          FocusTransfer.CanSettle(true,true,true,true,true,220,10,11)&&
+          !FocusTransfer.CanSettle(false,true,true,true,true,50,10,11)&&
+          !FocusTransfer.CanSettle(true,false,true,true,true,50,10,11)&&
+          !FocusTransfer.CanSettle(true,true,false,true,true,50,10,11)&&
+          !FocusTransfer.CanSettle(true,true,true,false,true,50,10,11)&&
+          !FocusTransfer.CanSettle(true,true,true,true,false,50,10,11));
+       Check("no transfer with stale or missing stamps",!FocusTransfer.CanSettle(true,true,true,true,true,221,10,11)&&
+          !FocusTransfer.CanSettle(true,true,true,true,true,10,null,11)&&
+          !FocusTransfer.CanSettle(true,true,true,true,true,10,10,null)&&
+          !FocusTransfer.CanSettle(true,true,true,true,true,10,10,10));
+       var beforeClick=new System.Drawing.Point(1,2);
+       var afterClick=new System.Drawing.Point(4,3);
+       Check("pointer may only stay put or return to the saved task origin",
+          FocusTransfer.AllowedPoint(afterClick,afterClick,null)&&FocusTransfer.AllowedPoint(beforeClick,afterClick,beforeClick)&&
+          !FocusTransfer.AllowedPoint(beforeClick,afterClick,null)&&
+          !FocusTransfer.AllowedPoint(new System.Drawing.Point(2,4),afterClick,beforeClick));
+       Check("long UIA activation requires a recently observed unchanged source",
+          FocusTransfer.TransitionTime(2129,2100)==29&&FocusTransfer.TransitionTime(2129,0)>220&&
+          FocusTransfer.TransitionTime(2601,2600)<0&&FocusTransfer.TransitionTime(60,61)<0);
+       int samples=0;
+       Check("accepted foreground waits across an empty desktop until the exact target",
+           SkydiveUI.WaitForTarget(()=>samples<2?h:samples<6?IntPtr.Zero:other,h,other,()=>samples<7,()=>samples++)&&samples==6);
+       samples=0;
+       Check("another foreground ends the wait without a retry",
+           !SkydiveUI.WaitForTarget(()=>new IntPtr(789),h,other,()=>true,()=>samples++)&&samples==0);
+       Check("interruption or deadline ends passive wait",
+           !SkydiveUI.WaitForTarget(()=>h,h,other,()=>samples<4,()=>samples++)&&samples==4);
+       Check("a verified reply can return focus within 850 milliseconds without renewed input",
+           SkydiveUI.MayReturnFocus(true,true,false,17,17,689,true)&&
+           !SkydiveUI.MayReturnFocus(true,true,false,17,17,689)&&
+           !SkydiveUI.MayReturnFocus(true,true,false,17,17,851,true)&&
+           !SkydiveUI.MayReturnFocus(true,true,false,17,18,689,true)&&
+           !SkydiveUI.MayReturnFocus(true,true,true,17,17,689,true));
        Check("handoff is limited to an eligible window",SkydiveUI.MayReturnFocus(true,true,false,22,22,120)&&
           !SkydiveUI.MayReturnFocus(false,true,false,22,22,120)&&!SkydiveUI.MayReturnFocus(true,false,false,22,22,120));
        Check("no focus change after local input or interruption",!SkydiveUI.MayReturnFocus(true,true,false,22,23,130)&&

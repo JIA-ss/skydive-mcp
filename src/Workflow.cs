@@ -198,9 +198,30 @@ namespace SkydiveBridge {
         if(ws.Length!=1)throw new ApplicationException("target_not_unique_or_hidden");
         Handle=ws[0];
     }
+    // Only the verified parent can pass this binding to the panel assistant.
+    // The incoming window and the selected destination must both survive UAC.
+    internal IntPtr PanelWindow;
+    internal int PanelOwner;
+    internal uint? PanelStamp;
+    internal void WritePanel(D data){
+       if(PanelWindow==IntPtr.Zero)return;
+       data["from_panel"]=PanelWindow.ToInt64();
+       data["from_owner"]=PanelOwner;
+       data["from_stamp"]=PanelStamp.Value;
+       data["bound_window"]=Handle.ToInt64();
+       data["bound_start"]=start;
+    }
     internal IntPtr Prior;
     internal int PriorPid;
     internal void ReadOrigin(D data){
+       if(data.ContainsKey("from_panel")){
+           if(Convert.ToInt64(data["bound_window"])!=Handle.ToInt64()||Convert.ToInt64(data["bound_start"])!=start)
+               throw new ApplicationException("target_changed");
+           PanelWindow=new IntPtr(Convert.ToInt64(data["from_panel"]));
+           PanelOwner=Json.Number(data,"from_owner",0,1,Int32.MaxValue);
+           PanelStamp=Convert.ToUInt32(data["from_stamp"]);
+           if(PanelWindow==IntPtr.Zero||PanelOwner<=0)throw new ApplicationException("panel_changed");
+       }
        long previous;
        if(Int64.TryParse(Convert.ToString(Json.Get(data,"previous_window")),out previous)){
            Prior=new IntPtr(previous);
