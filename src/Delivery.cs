@@ -254,11 +254,11 @@ namespace SkydiveBridge {
             {"verified",false},{"ok",true},{"finished",false}}};
         record.Remember();
     }
-    internal static bool StoreAvailable(out bool sessions){
-        sessions=false;
+    internal static bool StoreAvailable(out bool sessions,out bool active){
+        sessions=false;active=false;
         try{
             using(var db=new TaskStore(TaskStore.Locate())){
-                db.HighWater();
+                active=db.ActiveTask();
                 try{db.CheckSessionSchema();sessions=true;}catch{ /* Ordinary goals remain available. */ }
                 return true;
             }

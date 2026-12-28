@@ -27,15 +27,17 @@ For ongoing tasks, use `skydive_send(wait_ms=0)` and keep the same connection. R
 - Do not run `skydive_send`, `skydive_run` or `skydive_chain` in parallel with each other or with another desktop controller. Keep each job in the session that dispatched it.
 - Never rely on interrupting the turn to cancel. On macOS it ends only the wait. On Windows it can also request cancellation of a blocking `skydive_send`. Call `skydive_stop` to cancel the job, then read the original result.
 
+On Windows, if status reports native_task_active, inspect the existing receipt and do not start another task. If the stop schema accepts job_id, bind cancellation to the intended job. After disconnect, only explicitly requested cancellation of a recent live question interrupted before writing an answer is supported. Never retry an uncertain stop or use it to answer a question. Check confirmed_stopped.
+
 ## Platform capabilities
 
-Use the same 14-tool workflow on Windows 1.14.0 and macOS 1.13.9. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
+Use the same 14-tool workflow on Windows 1.14.1 and macOS 1.13.9. Check live capabilities before use. On macOS use the current user's Accessibility permission. A known visible target can be activated at dispatch. Never assume activation succeeded or continue after a focus change. macOS accepts legacy UAC arguments for host compatibility and never elevates. Session readiness and native settings depend on the installed Skydive client. Stop via the native UI if cancellation remains unconfirmed.
 
 On Mac, `execution_surface=shared_desktop` and `independent_input=false` mean that asynchronous work still shares the user's screen and input. If the user requires uninterrupted foreground use, stick to read-only checks or dedicated APIs. Do not activate a window, dispatch a task, start warmup or run a foreground self-test under that constraint. A mirrored screen does not isolate input.
 
 When `state=draft_unsubmitted`, report `submit_blocker`, preserve the draft and inspect the original job. `return_posted` only describes key delivery by the bridge. Require the matched native record to establish receipt. If `late_submission` is true, the original task was subsequently observed. Do not submit another copy or send another Return.
 
-On Windows 1.14.0, a failed pre-submit check preserves the draft. If `reply_state=not_submitted` and `draft_possible=true`, report `submit_blocker` and inspect before any further action. Do not resend. A cancellation acknowledgment is provisional. Only claim a confirmed stop when the finished receipt has `confirmed_stopped=true`. If a chain returns `handoff_changed` or `handoff_not_ready`, inspect the last step and never replay previous steps.
+On Windows 1.14.1, a failed pre-submit check preserves the draft. If `reply_state=not_submitted` and `draft_possible=true`, report `submit_blocker` and inspect before any further action. Do not resend. A cancellation acknowledgment is provisional. Only claim a confirmed stop when the finished receipt has `confirmed_stopped=true`. If a chain returns `handoff_changed` or `handoff_not_ready`, inspect the last step and never replay previous steps.
 
 ## Resident bridge
 

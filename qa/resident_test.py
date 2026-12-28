@@ -43,8 +43,35 @@ def run():
                     watchdog.cancel()
                     if p.poll() is None:
                         p.kill()
+            db.executescript("CREATE TABLE history_session(singleton, confirmed, id, writer_pid INTEGER, number INTEGER);"
+                             "INSERT INTO history_session VALUES(1,1,'session',77,95);"
+                             "CREATE TABLE pending(id);"
+                             "CREATE TABLE history_items(kind, created, record);")
+            rec = json.loads(db.execute("SELECT record FROM tasks WHERE id=3").fetchone()[0])
+            rec.update(created=1000, state="active")
+            db.execute("DELETE FROM tasks WHERE id=4")
+            db.execute("INSERT INTO history_items VALUES('user_text',1001,?)",
+                       (json.dumps({"task_ids": [3], "text": rec["request"]}).encode(),))
+            def scoped_stop(expect, **changes):
+                db.execute("UPDATE tasks SET record=? WHERE id=3",
+                           (json.dumps(dict(rec, **changes), ensure_ascii=False).encode(),))
+                db.commit()
+                subprocess.run([exe, first["id"], expect], cwd=tmp, check=True, timeout=5,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            scoped_stop("active")
+            scoped_stop("rejected", hidden=True)
+            scoped_stop("rejected", title="ASK 其他问题 "+tag)
+            scoped_stop("rejected", reason="user_takeover")
+            scoped_stop("stopped", state="done", reason="paused")
+            scoped_stop("rejected", state="done", reason="user_takeover")
+            db.execute("INSERT INTO pending VALUES(1)")
+            scoped_stop("rejected")
+            db.execute("DELETE FROM pending")
+            publish(db, 4, "replacement", "replacement")
+            scoped_stop("rejected")
             second_process = subprocess.check_output([exe, first["id"]], cwd=tmp, timeout=10,
                                                      creationflags=subprocess.CREATE_NO_WINDOW)
+            print("PASS scoped question stop requires current writer, session, task, queue and terminal evidence")
             for f in (tmp / "jobs").glob("*.bin"):
                 assert b"Fixture" not in f.read_bytes() and "选哪个？".encode() not in f.read_bytes()
             print(f'{count + int(second_process)} checks passed, question wake + persistence {second["question_ms"]} ms')

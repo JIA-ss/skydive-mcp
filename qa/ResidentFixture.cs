@@ -17,6 +17,18 @@ namespace SkydiveBridge {
     }
     static void Main(string[] args){
         Console.InputEncoding=Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+        if(args.Length==2){
+            Record saved=Inbox.Read(args[0]);
+            long epoch=0;
+            Check(QuestionStop.Bound(saved,77,ref epoch,false)==(args[1]=="active"),"exact live question");
+            long oldEpoch=94;
+            Check(!QuestionStop.Bound(saved,77,ref oldEpoch,false),"session replaced");
+            epoch=0;
+            Check(!QuestionStop.Bound(saved,78,ref epoch,false),"unrelated writer");
+            epoch=95;
+            Check(QuestionStop.Bound(saved,77,ref epoch,true)==(args[1]=="stopped"),"terminal reason and task");
+            return;
+        }
         if(args.Length==1){
             D recovered=Delivery.Recover(args[0],0);
             Check(Json.Str(recovered,"reply_text")=="选哪个？","read question in new process");

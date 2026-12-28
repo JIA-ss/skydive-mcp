@@ -50,7 +50,7 @@ def exercise(p, db, tmp):
     c = Client(p)
     c.send(1, "initialize", protocolVersion="2025-11-25", capabilities={})
     init = c.get(1)
-    assert init["serverInfo"]["version"] == "1.14.0"
+    assert init["serverInfo"]["version"] == "1.14.1"
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=p.stdin, flush=True)
     c.send(2, "tools/list")
     schema = {t["name"]: t["inputSchema"] for t in c.get(2)["tools"]}
@@ -85,6 +85,8 @@ def exercise(p, db, tmp):
     first = submitted(1)
     assert all(s in first["prompt"] for s in ["只读", "看见标记", "read and inspect"])
     publish(1, first, "running")
+    c.call(932, "stop", job_id="0"*32)
+    assert c.tool(932)["state"] == "stop_target_mismatch"
     c.call(4, "send", instruction="must not submit", **base)
     assert c.tool(4)["state"] == "busy"
     # A long-running, already submitted goal should stream updates without
@@ -387,6 +389,9 @@ def exercise(p, db, tmp):
     linked = watch(first_live, lambda x: x.get("steer_state") == "linked")
     assert not linked["steer_ready"] and linked["steer_linked_ms"] >= linked["session_ready_ms"]
     publish(9, child, "done", hidden=True)
+    c.call(927, "status")
+    busy_view = c.tool(927)
+    assert busy_view["native_task_active"] and not busy_view["can_request"]
     merged = watch(first_live, lambda x: x.get("steer_ready"))
     assert merged["steer_revision"] == 1 and merged["steer_state"] == "merged" and not merged["verified"]
     assert steer(first_live, revision=1)["state"] == "duplicate_instruction"

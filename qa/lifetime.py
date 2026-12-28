@@ -42,6 +42,13 @@ def build(root):
                      r=j.Reply("review_required");r["draft_only"]=true;r["observed_busy"]=true;r["requires_check"]=true;
                   }
 '''+s[s.index('                  writer.WriteLine(Json.Make(r));'):]
+    # The offline assistant has no native panel or disconnected question to stop.
+    s=s[:s.index('               if(Runner.Bool(d,"stop_question")){')]+s[s.index('               long since;'):]
+    s=s[:s.index(' internal static class QuestionStop {')]+''' internal static class QuestionStop {
+    internal static D Run(Job job,string id){return job.Reply("stop_target_mismatch");}
+ }
+}
+'''
     assert 'runas' not in s and 'Native.Launch(' not in s and 'new SkydiveUI' not in s
     write('Runner.cs',s)
     fx=Path(os.environ['windir'])/'Microsoft.NET/Framework64/v4.0.30319'

@@ -55,6 +55,9 @@ def check(c, live, session=None):
     assert not call("result", job_id=job)["ok"]
     assert call("steer", **fake, job_id=job, revision=0, instruction="inspect")["state"] == "no_live_session"
     assert len(call("inbox", limit=1)["jobs"]) <= 1
+    assert "job_id" in tools["skydive_stop"]["properties"]
+    assert isinstance(status["native_task_active"], bool)
+    assert call("stop", job_id=job)["state"] == "stop_target_mismatch"
     assert call("stop")["state"] == "idle"
     assert call("end_task")["state"] == "idle"
     assert visited == set(tools)
@@ -91,6 +94,9 @@ def check(c, live, session=None):
                 for state, wanted in ((good, True), (bad, False)):
                     result = call("verify", **item, expected_control=dict(name=name, state=state))
                     assert result["verified"] is wanted
+            labels = ["测试码 Test code", "验证  Verify"]
+            assert call("verify", **item, expected_texts=labels)["verified"]
+            assert not call("verify", **item, expected_texts=[expected, *labels])["verified"]
             assert not call("verify", **item, expected_text=expected)["verified"]
             instruction = "请将 " + code + " 输入当前窗口的 Test code 框，再点击一次 Verify 并停止。"
             if i:
@@ -110,6 +116,12 @@ def check(c, live, session=None):
             result = call("chain", steps=steps)
             receipts = result.get("steps", [])
         print("elapsed_ms", round((time.monotonic()-start)*1000), "state", result.get("state"))
+        if not result.get("verified") and result.get("job_id"):
+            failed = call("result", job_id=result["job_id"])
+            print("failure", {key: failed[key] for key in (
+                "job_id", "state", "submitted", "reply_state", "focus_handoff", "activation_blocked", "activation_method",
+                "focus_trace", "focused_editor_hint", "native_commands", "stop_attempted", "confirmed_stopped",
+                "next_action", "handoff_wait_ms") if key in failed})
         assert result.get("verified") and len(receipts) == count, result.get("state")
         for i, receipt in enumerate(receipts):
             job = receipt["job_id"]
@@ -179,6 +191,10 @@ def interaction(call, item, mode, code, marker, note):
             time.sleep(.1)
             reply = call("result", job_id=job, wait_ms=300)
         print("session stopped", reply.get("state"), reply.get("confirmed_stopped"), reply.get("focus_handoff"))
+    if not sent or reply.get("steer_state") != "merged":
+        print("session incomplete", {k: reply.get(k) for k in (
+            "state", "reply_state", "next_action", "submitted", "activation_method", "activation_blocked",
+            "focus_trace", "steer_state", "steer_blocked", "steer_error", "confirmed_stopped")})
     assert sent and reply.get("steer_state") == "merged", reply.get("state")
     return reply
 

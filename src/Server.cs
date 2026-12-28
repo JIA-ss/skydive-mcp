@@ -11,8 +11,8 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 [assembly:AssemblyTitle("Skydive Windows MCP")]
 [assembly:AssemblyCompany("Local build")]
 [assembly:AssemblyDescription("Windows desktop bridge for the Skydive app")]
-[assembly:AssemblyVersion("1.14.0.0")]
-[assembly:AssemblyFileVersion("1.14.0.0")]
+[assembly:AssemblyVersion("1.14.1.0")]
+[assembly:AssemblyFileVersion("1.14.1.0")]
 namespace SkydiveBridge {
  internal static class Json {
     static JavaScriptSerializer Create(){return new JavaScriptSerializer{MaxJsonLength=1048576,RecursionLimit=24};}
@@ -110,7 +110,7 @@ namespace SkydiveBridge {
               expected_text=Str("推荐填写执行后新出现的完整控件文字。省略时须另行查验结果。",100),timeout_sec=runTime
           },"window_title,instruction",false),
           Tool("skydive_end_task","结束本轮 Skydive 操作并立即退出本轮助手。仅在仍有本轮助手待释放时调用。已确认 helper_exited 时不再调用。",new D(),"",false),
-          Tool("skydive_stop","取消本轮正在执行的任务并关闭助手。原调用会报告是否确认停止，切勿自动重发。",new D(),"",false)
+          Tool("skydive_stop","取消本连接任务。跨连接仅在明确要结束未能提交答复的原生提问时指定 job_id。检查 confirmed_stopped，切勿重发。",new{job_id=Str("仅停止指定任务。省略时只处理当前连接。",32)},"",false)
        };
     }
  }
@@ -230,7 +230,8 @@ namespace SkydiveBridge {
                bool owned=false;
                try{
                  try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
-                 result=owned?(tool=="skydive_chain"?Sessions.Chain(j,args,Schema.StepFields):Runner.Call(j,tool,args)):j.Reply("another_mcp_busy");
+                 result=owned?(tool=="skydive_stop"?QuestionStop.Run(j,Json.Str(args,"job_id")):
+                        tool=="skydive_chain"?Sessions.Chain(j,args,Schema.StepFields):Runner.Call(j,tool,args)):j.Reply("another_mcp_busy");
                }finally{if(owned)mutex.ReleaseMutex();}
             }
 #endif
@@ -319,7 +320,8 @@ namespace SkydiveBridge {
           case "skydive_result":allowed=new[]{"job_id","wait_ms","after_progress","include_timeline"};break;
           case "skydive_inbox":allowed=new[]{"limit"};break;
           case "skydive_status":allowed=new[]{"window_title"};break;
-          case "skydive_end_task":case "skydive_stop": allowed=new string[0];break;
+          case "skydive_end_task": allowed=new string[0];break;
+          case "skydive_stop": allowed=new[]{"job_id"};break;
           case "skydive_self_test":allowed=new[]{"timeout_sec","allow_uac","cancel","background"};break;
           case "skydive_run":allowed=new[]{"timeout_sec","allow_uac","window_title","instruction","done_when","constraints","progress_markers","expected_text","target_pid","finish_on_success","save_receipt","resolve_by_title","draft_only"};break;
           default: Fail(id,-32602,"Unknown tool");return;
@@ -385,6 +387,13 @@ namespace SkydiveBridge {
         // Cancellation does not wait for helper maintenance or a receipt flush.
         if(tool=="skydive_stop"){
             var running=Volatile.Read(ref active);
+            if(args.ContainsKey("job_id")){
+                var token=Json.Get(args,"job_id") as string;
+                if(token==null||!System.Text.RegularExpressions.Regex.IsMatch(token,@"\A[a-f0-9]{32}\z")||
+                   running!=null&&running.Token!=token){
+                    Returned(id,LiveSession.Rejected("stop_target_mismatch"));return;
+                }
+            }
             if(running!=null&&(running.Scope==null?scope==null:scope!=null&&scope.Key==running.Scope.Key)){
                 running.Cancelled=true;
                 Returned(id,new D{{"ok",true},{"state","cancellation_requested"},{"helper_exited",false},{"confirmed_stopped",false}});
@@ -408,7 +417,7 @@ namespace SkydiveBridge {
              });
              return;
           }
-          if(tool=="skydive_stop"||tool=="skydive_end_task"){
+          if(tool=="skydive_stop"&&!args.ContainsKey("job_id")||tool=="skydive_end_task"){
              preflight=null;generation++;
              bool matches=active!=null&&(active.Scope==null?scope==null:scope!=null&&scope.Key==active.Scope.Key);
              if(matches&&tool=="skydive_end_task"){
@@ -438,7 +447,7 @@ namespace SkydiveBridge {
           Job j=new Job{Id=id,Scope=scope};
           try{Sessions.Resolve(j,args);}catch(ApplicationException ex){Returned(id,LiveSession.Rejected(ex.Message));return;}
           if(tool=="skydive_self_test"&&!Runner.Bool(args,"background"))wait=Timeout.Infinite;
-          if(tool!="skydive_chain")j.Events=new Delivery(j);
+          if(tool!="skydive_chain"&&tool!="skydive_stop")j.Events=new Delivery(j);
           if(tool=="skydive_send"&&Runner.Bool(args,"wake_t3")){
              if(args.ContainsKey("wake_ticket")){
                  if(!Wake.Attach(Json.Str(args,"wake_ticket"),j.Token)){
@@ -454,7 +463,7 @@ namespace SkydiveBridge {
           if(preflight!=null&&preflight.Valid())j.Origin=preflight;
           preflight=null;generation++;
           Sessions.Forget();
-          Annotations.Clear();
+          if(tool!="skydive_stop")Annotations.Clear();
           j.Worker=new Thread(new ThreadStart(delegate{Work(j,tool,args);}));
           j.Worker.IsBackground=true;j.Worker.SetApartmentState(ApartmentState.STA);
           Volatile.Write(ref active,j);j.Worker.Start();

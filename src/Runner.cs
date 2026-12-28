@@ -83,7 +83,8 @@ namespace SkydiveBridge {
     }
     // No activation loop. Capture a possible compositor return window
     // only on the initiating side of the verified panel connection.
-    static bool ActivateTarget(Target target,Job job,uint? stamp){
+    static bool ActivateTarget(Target target,Job job,uint? stamp,out string method){
+       method="current";
        var before=Native.GetForegroundWindow();
        // Keep the original foreground across a verified chain. A previously
        // checked target may already be in front when dispatch begins.
@@ -96,6 +97,7 @@ namespace SkydiveBridge {
        if(before==target.Handle)return true;
        if(!Native.NormalKeys()||job.Cancelled||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle)||
           !stamp.HasValue||stamp!=Native.InputStamp()||Native.GetForegroundWindow()!=before)return false;
+       method="foreground";
        if(Native.SetForegroundWindow(target.Handle))WaitForChange(before,job,180);
        if(Native.GetForegroundWindow()==before&&!job.Cancelled&&Native.NormalKeys()&&target.ReadyToSend()
           &&Native.IsWindowEnabled(target.Handle)&&Target.TitleMatches(target.Title).SequenceEqual(new[]{target.Handle})){
@@ -104,7 +106,9 @@ namespace SkydiveBridge {
           try{
              var element=System.Windows.Automation.AutomationElement.FromHandle(target.Handle);
              if(job.Cancelled||!Native.NormalKeys()||Native.InputStamp()!=stamp||Native.GetForegroundWindow()!=before)return false;
+             method="uia";
              element.SetFocus();
+             if(Native.InputStamp()!=stamp){method="uia_input_changed";return false;}
           }catch{}
           WaitForChange(before,job,200);
        }
@@ -141,6 +145,13 @@ namespace SkydiveBridge {
        if(!Native.ActiveDesktop())return job.Reply("desktop_unavailable");
        if(id==0&&!Native.IsInstalled())return job.Reply("not_installed");
        if(job.Cancelled)return job.Reply("cancelled_before_send");
+       // The panel may run above the bridge's integrity level. A disconnected
+       // client can leave a live request even with no local job in progress.
+       if(!byTitle&&job.PreviousStep==null){
+           bool sessions,active;
+           if(!Delivery.StoreAvailable(out sessions,out active))return job.Reply("result_store_unavailable");
+           if(active)return job.Reply("native_task_active");
+       }
        var target=q.Demo?null:byTitle?QuickRun.Resolve(job,q,elevated):new Target(q){CheckUniqueTitle=!q.Demo};
        if(job.Pinned!=null&&(target==null||target.Handle!=job.Pinned.Handle||!job.Pinned.ReadyToSend()))return job.Reply("target_changed");
        job.OriginalTarget=target;job.PanelPid=id;
@@ -154,15 +165,21 @@ namespace SkydiveBridge {
           if(s.Busy||s.Voice||!String.IsNullOrEmpty(s.Value))return job.Reply("existing_draft_or_busy");
        }
        long activateStart=0,activateMs=0;
-       using(var trace=q.Demo?null:new FocusTrace(target.Pid,job.Age)){
-       if(!q.Demo){
+       using(var demo=q.Demo?new Demo(q.Timeout+108):null){
+       if(q.Demo){
+          target=new Target(demo);
+          q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=target.Pid;
+       }
+       using(var trace=new FocusTrace(target.Pid,job.Age)){
           if(!target.ReadyToSend())return job.Reply("target_changed");
-          if(target.Contains())return job.Reply("precondition_already_matches");
+          if(!q.Demo&&target.Contains())return job.Reply("precondition_already_matches");
           if(!Native.IsWindowEnabled(target.Handle))return job.Reply("target_dialog_open");
           activateStart=job.Age.ElapsedMilliseconds;
           var stamp=Native.InputStamp();
-          if(!ActivateTarget(target,job,stamp)){
+          string method;
+          if(!ActivateTarget(target,job,stamp,out method)){
              var denied=job.Reply("target_not_foreground");
+             denied["activation_method"]=method;
              denied["focus_trace"]=trace.Report();
              denied["activate_ms"]=job.Age.ElapsedMilliseconds-activateStart;
              denied["activation_blocked"]=job.Cancelled?"cancelled":
@@ -172,17 +189,13 @@ namespace SkydiveBridge {
           }
           activateMs=job.Age.ElapsedMilliseconds-activateStart;
           if(job.Events!=null){
-             q.FocusedEntry=checkEntry&&target.FocusedEntry();
+             q.FocusedEntry=q.Demo?demo.EntryFocused():checkEntry&&target.FocusedEntry();
              if(q.Mode!=null)job.SteerTargetReady=()=>Native.GetForegroundWindow()==target.Handle&&
                  Native.IsWindowEnabled(target.Handle)&&Native.NormalKeys()&&Native.ActiveDesktop()&&
                  target.Valid()&&Native.Title(target.Handle)==target.Title&&Native.GetForegroundWindow()==target.Handle;
-             job.Events.Arm(q,target.VisibleMarkers);
+             if(q.Demo)job.Events.Arm(q);else job.Events.Arm(q,target.VisibleMarkers);
              armed=job.Age.ElapsedMilliseconds;
           }
-       }
-       using(var demo=q.Demo?new Demo(q.Timeout+108):null){
-          if(q.Demo){q.Action=demo.Code;q.Title=demo.Title;q.Expected=demo.Marker;q.Pid=Process.GetCurrentProcess().Id;Thread.Sleep(300);}
-          if(q.Demo&&job.Events!=null){job.Events.Arm(q);armed=job.Age.ElapsedMilliseconds;}
           if(job.Cancelled)return job.Reply("cancelled_before_send");
           panel=PanelView.Get(id);
           bool launch=ShouldLaunch(panel.overlay!=IntPtr.Zero,panel.pid>0&&SkydiveUI.Host(panel.pid)!=IntPtr.Zero);
@@ -199,7 +212,7 @@ namespace SkydiveBridge {
           if(id==0||!Native.IsSkydive(id))return job.Reply("skydive_not_running");
           if(!Native.HasUIAccess(id))return job.Reply("uiaccess_missing");
           if(job.Cancelled)return job.Reply("cancelled_before_send");
-          if(!q.Demo&&!target.ReadyToSend())return job.Reply("target_changed");
+          if(!target.ReadyToSend())return job.Reply("target_changed");
           D result;
           if(!Native.Compatible(id)){
             if(!elevated)return job.Reply("integrity_mismatch");
@@ -214,6 +227,7 @@ namespace SkydiveBridge {
           result["panel_launch"]=launch;
           result["armed_ms"]=armed;
           result["focused_editor_hint"]=q.FocusedEntry;
+          result["activation_method"]=method;
           result["activate_ms"]=activateMs;
           if(trace!=null)result["focus_trace"]=trace.Report();
           if(!q.Demo&&true.Equals(Json.Get(result,"verified"))){
@@ -346,10 +360,10 @@ namespace SkydiveBridge {
           payload["draft_only"]=q.DraftOnly;
           if(q.Mode!=null)payload["session_mode"]=q.Mode;
           if(q.Guide!=null)payload["guide_mode"]=q.Guide;
-          if(q.FocusedEntry)payload["entry_hint"]=true;
           if(!String.IsNullOrEmpty(q.DoneWhen))payload["done_when"]=q.DoneWhen;
           if(!String.IsNullOrEmpty(q.Constraints))payload["constraints"]=q.Constraints;
        }
+       if(q.FocusedEntry)payload["entry_hint"]=true;
        if(q.Tag!=null)payload["tag"]=q.Tag;
        return payload;
     }
@@ -449,6 +463,16 @@ namespace SkydiveBridge {
              try{
                var setup=reader.ReadLineAsync();if(!setup.Wait(4200))return 83;
                D d=Json.Parse(setup.Result);
+               if(Runner.Bool(d,"stop_question")){
+                   int panel=Json.Number(d,"panel_pid",0,1,Int32.MaxValue);
+                   var uiStop=new SkydiveUI(j,false,null);
+                   bool idle=uiStop.StopQuestion(panel,delegate{
+                       writer.WriteLine("?9");
+                       var vote=reader.ReadLineAsync();
+                       return vote.Wait(600)&&vote.Result=="yes";
+                   });
+                   writer.WriteLine(idle?"idle":"unknown");return 0;
+               }
                long since;
                if(!Int64.TryParse(Convert.ToString(Json.Get(d,"started_ticks")),out since)||since<=0||since>Stopwatch.GetTimestamp())return 84;
                j.OriginTicks=since;
@@ -460,9 +484,9 @@ namespace SkydiveBridge {
                q=new Requested{Demo=true,Pid=pid,Title=title,Action=code,Timeout=Json.Number(d,"timeout_sec",48,10,90),CancelTrial=Runner.Bool(d,"cancel")};
                }else{
                    q=Requested.Parse("skydive_run",d);
-                   q.FocusedEntry=Runner.Bool(d,"entry_hint");
                    if(q.Pid==pid||Native.Level(q.Pid)<0||Native.Level(q.Pid)>Native.Level(pid))return 87;
                }
+               q.FocusedEntry=Runner.Bool(d,"entry_hint");
                j.CheckHandoff=Runner.Bool(d,"check_handoff");
                if(d.ContainsKey("tag"))q.Tag=Json.Str(d,"tag");
                var target=new Target(q){CheckUniqueTitle=!q.Demo};
@@ -494,6 +518,104 @@ namespace SkydiveBridge {
           }
        }
        return 0;
+    }
+ }
+ // A failed, pre-write reply can leave a native question active after the
+ // connection has closed. Explicit cancellation never resumes that question.
+ internal static class QuestionStop {
+    internal static bool Eligible(Record record,DateTime now){
+        if(record==null||record.Ticket==null||record.Ticket.Row<=0||record.Result==null||
+           record.Created>now||now-record.Created>TimeSpan.FromMinutes(15))return false;
+        var d=record.Result;
+        return true.Equals(Json.Get(d,"finished"))&&true.Equals(Json.Get(d,"submitted"))&&
+            true.Equals(Json.Get(d,"request_matched"))&&Json.Str(d,"state")=="needs_input"&&
+            Json.Str(d,"reply_state")=="question"&&Json.Str(d,"session_mode")=="live"&&
+            Json.Str(d,"steer_state")=="unconfirmed"&&!true.Equals(Json.Get(d,"stop_attempted"))&&
+            !true.Equals(Json.Get(d,"cancellation_requested"))&&Sessions.SafeQuestion(Json.Str(d,"reply_text"))&&
+            new[]{"change_during_open","no_editor","not_busy","not_available","input_changed"}.Contains(Json.Str(d,"steer_error"));
+    }
+    static bool Matches(Record record,int pid,ref long session,bool stopped){
+        if((!stopped&&!Eligible(record,DateTime.UtcNow))||!Native.ActiveDesktop()||!Native.IsSkydive(pid)||
+           Native.ProcessId()!=pid||!Native.HasUIAccess(pid)||!stopped&&!Native.NormalKeys())return false;
+        using(var panel=Process.GetProcessById(pid)){
+           if(panel.StartTime.ToUniversalTime()>record.Created)return false;
+        }
+        return Bound(record,pid,ref session,stopped);
+    }
+    internal static bool Bound(Record record,int pid,ref long session,bool stopped){
+        using(var db=new TaskStore(TaskStore.Locate())){
+           db.Snapshot();
+           var ticket=record.Ticket;
+           var row=ticket.Match(db.Read(ticket));
+           if(row==null||row.hidden||row.id!=db.HighWater()||!db.IdleQueue()||!db.Linked(row,row.request))return false;
+           long current=db.Session(pid);
+           if(session==0&&!stopped)session=current;
+           if(session==0||current!=session&&!(stopped&&current==0))return false;
+           if(stopped)return row.state=="done"&&new[]{"paused","stopped","cancelled","canceled"}.Contains(row.reason);
+           string text;
+           return row.state=="active"&&String.IsNullOrEmpty(row.reason)&&ticket.Decode(row,out text)=="question"&&
+               text==Json.Str(record.Result,"reply_text");
+        }
+    }
+    static bool ViaHelper(Job job,int pid,Func<bool> confirm){
+        if(!Server.PanelUac||Server.NoUac)return false;
+        using(var pipe=Assistant.MakePipe(job.Token)){
+           var waiting=pipe.BeginWaitForConnection(null,null);
+           using(var helper=Assistant.Launch("--panel-once",job.Token)){
+              if(!waiting.AsyncWaitHandle.WaitOne(6000))return false;
+              pipe.EndWaitForConnection(waiting);
+              if(!Assistant.FromChild(pipe,helper.Id)||job.Cancelled)return false;
+              using(var reader=new StreamReader(pipe,Encoding.UTF8,false,2048,true))
+              using(var writer=new StreamWriter(pipe,new UTF8Encoding(false),2048,true){AutoFlush=true}){
+                 writer.WriteLine(Json.Make(new{stop_question=true,panel_pid=pid}));
+                 var check=reader.ReadLineAsync();
+                 if(!check.Wait(2500)||check.Result!="?9")return false;
+                 bool approved=confirm();
+                 writer.WriteLine(approved?"yes":"no");
+                 var result=reader.ReadLineAsync();
+                 return approved&&result.Wait(4000)&&result.Result=="idle"&&helper.WaitForExit(1500)&&helper.ExitCode==0;
+              }
+           }
+        }
+    }
+    internal static D Run(Job job,string id){
+        bool approved=false;
+        D result=new D{{"job_id",id},{"ok",false},{"state","stop_target_mismatch"},{"confirmed_stopped",false},{"retry_safe",false}};
+        try{
+            var record=Inbox.Read(id);
+            int pid=Native.ProcessId();
+            long session=0;
+            uint? stamp=Native.InputStamp();
+            if(!QuickRun.InputIdle(stamp,unchecked((uint)Environment.TickCount),Native.NormalKeys())||
+               job.Cancelled||!Matches(record,pid,ref session,false))return result;
+            Func<bool> confirm=delegate{
+                if(approved||job.Cancelled||!Matches(record,pid,ref session,false)||job.Cancelled||
+                   Native.InputStamp()!=stamp)return false;
+                // Persist the reservation before the final approval. Another
+                // connection must not retry a stop whose receipt was lost.
+                record.Result["stop_attempted"]=true;
+                Inbox.Write(id,record);
+                if(job.Cancelled||Native.InputStamp()!=stamp)return false;
+                result["state"]="stop_unconfirmed";
+                approved=true;
+                return true;
+            };
+            result["state"]="stop_unavailable";
+            bool idle=Native.Compatible(pid)?new SkydiveUI(job,false,null).StopQuestion(pid,confirm):ViaHelper(job,pid,confirm);
+            if(!idle||!approved)return result;
+            for(int i=0;i<10;i++){
+                if(Matches(record,pid,ref session,true)){
+                    result["state"]="stopped";result["confirmed_stopped"]=result["ok"]=true;
+                    record.Result["confirmed_stopped"]=true;
+                    record.Result["stop_evidence"]=result["stop_evidence"]="bound_question_stop_and_idle";
+                    Inbox.Write(id,record);
+                    break;
+                }
+                Thread.Sleep(80);
+            }
+        }catch(ApplicationException ex){if(!approved&&ex.Message=="consent_declined")result["state"]=ex.Message;}
+        catch{ /* Never repeat an uncertain stop. */ }
+        return result;
     }
  }
 }

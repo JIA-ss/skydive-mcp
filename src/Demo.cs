@@ -11,7 +11,11 @@ namespace SkydiveBridge {
     private readonly ManualResetEvent started=new ManualResetEvent(false);
     internal volatile bool Accepted,Closed,Typed,Reached; internal volatile int CheckCount,FrontCount;
     internal volatile int Clicks;
-    internal IntPtr Handle;
+    internal IntPtr Handle,InputHandle;
+    internal bool EntryFocused(){
+       return !Closed&&InputHandle!=IntPtr.Zero&&Native.GetForegroundWindow()==Handle&&
+              Native.Focus()==InputHandle&&Native.IsWindowEnabled(InputHandle)&&Native.GetForegroundWindow()==Handle;
+    }
     internal string Code,Title,Marker;
     internal long ClickAt,FirstTypedAt,FirstClickAt;
     private Exception problem;
@@ -82,8 +86,8 @@ namespace SkydiveBridge {
          else if(!Accepted)hint.Text="本地测试    ·    Esc 关闭测试窗口    ·    "+(int)(deadline-DateTime.UtcNow).TotalSeconds+" 秒后自动关闭";
        };
        form.Shown+=delegate{
-           align();Handle=form.Handle;
-           if(!passive){form.TopMost=true;form.Activate();input.Focus();}
+           align();Handle=form.Handle;InputHandle=input.Handle;
+           if(!passive){form.Activate();input.Focus();}
            form.Update();timer.Start();started.Set();
        };
        Application.Run(form);

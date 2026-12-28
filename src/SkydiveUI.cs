@@ -44,7 +44,7 @@ namespace SkydiveBridge {
        if(pid==0||!Native.IsSkydive(pid))return st;
        st.Visible=panel.overlay!=IntPtr.Zero;
        var windows=Native.Windows().Where(h=>Native.Pid(h)==pid&&Native.IsWindowVisible(h)&&Native.Class(h)=="WinUIDesktopWin32WindowClass");
-       int n=0,buttons=0;
+       int n=0,buttons=0,stops=0;
        foreach(var h in windows){
          Native.Rect rect;Native.GetWindowRect(h,out rect);
          if(rect.W<150)continue;
@@ -74,7 +74,7 @@ namespace SkydiveBridge {
                st.Controls.Add(brief);
             }
             if(Regex.IsMatch(label,@"^(mute|mute microphone|stop listening|disconnect voice|listening[. …]*|正在聆听|正在听|停止聆听|关闭麦克风|静音)$"))st.Voice=true;
-            if(t==ControlType.Button&&Regex.IsMatch(label,@"^(stop skydive|stop|stop task|stop working|停止|停止任务|停止 skydive|停止操作)$")){st.Stop=child;st.Busy=true;}
+            if(t==ControlType.Button&&Regex.IsMatch(label,@"^(stop skydive|stop|stop task|stop working|停止|停止任务|停止 skydive|停止操作)$")){st.Stop=child;st.Busy=true;stops++;}
             if(t==ControlType.Button&&Regex.IsMatch(label,@"^(submit|send|submit instruction|send message|run|发送|提交|开始)$")){
                st.SubmitButton=child;st.SubmitHost=h;buttons++;
             }
@@ -86,6 +86,7 @@ namespace SkydiveBridge {
             }
          }
        }
+       if(stops!=1)st.Stop=null;
        if(n!=1)st.Editor=null;
        if(buttons!=1||st.SubmitHost!=st.EditorHost)st.SubmitButton=null;
        st.Value=Read(st.Editor);
@@ -124,7 +125,6 @@ namespace SkydiveBridge {
        if(Debug.ContainsKey("commit"))result["submit_method"]=Debug["commit"];
     }
     bool TargetStillSelected(bool allowPanel=false){
-       if(isTest)return true;
        if(target==null||!target.ReadyToSend()||!Native.IsWindowEnabled(target.Handle))return false;
        var front=Native.GetForegroundWindow();
        return front==target.Handle||((allowPanel||!background)&&Native.Pid(front)==pid&&Native.IsSkydive(pid));
@@ -135,7 +135,7 @@ namespace SkydiveBridge {
     // The unfocused path uses only the verified Skydive editor and its own
     // Invoke-capable button. Never send keyboard events to a background window.
     bool CanCompose(PanelView v,ViewState st){
-       if(isTest||v.IsFocused||st.Editor==null||st.SubmitButton==null||!st.Idle||st.Value!=""||
+       if(v.IsFocused||st.Editor==null||st.SubmitButton==null||!st.Idle||st.Value!=""||
           Native.GetForegroundWindow()!=target.Handle||!TargetStillSelected())return false;
        object vp,ip;
        if(!st.Editor.TryGetCurrentPattern(ValuePattern.Pattern,out vp)||((ValuePattern)vp).Current.IsReadOnly||
@@ -296,15 +296,24 @@ namespace SkydiveBridge {
           ((InvokePattern)expand).Invoke();
        }
        var timer=Stopwatch.StartNew();
-       bool requested=false;
+       bool requested=false,focused=false;
        do{
           v=PanelView.Get(pid);s=ViewState.Capture(v);
           if(job.Cancelled||v.pid!=pid||job.NativeState!="pending"||s.Voice||s.Error||!String.IsNullOrEmpty(s.Value)||
-             !TargetStillSelected(true)||LiveSession.Blocked(s.Notice)||!Native.NormalKeys()||Native.InputStamp()!=stamp)return "change_during_open";
+             !TargetStillSelected(true)||LiveSession.Blocked(s.Notice))return "change_during_open";
+          if(!Native.NormalKeys()||Native.InputStamp()!=stamp)return "input_changed";
           if(s.Editor!=null&&s.EditorHost!=IntPtr.Zero&&s.Value==""){
              if(v.IsFocused&&v.root==s.EditorHost&&s.Editor.Current.HasKeyboardFocus)break;
-             if(!requested&&Native.GetForegroundWindow()==target.Handle&&current()){
-                requested=true;s.Editor.SetFocus();
+             // Expansion may activate the editor asynchronously. Give the
+             // verified host the first chance to restore its own focus.
+             if(!requested&&Native.GetForegroundWindow()==target.Handle&&current()&&
+                Native.Pid(s.EditorHost)==pid&&Native.IsWindowVisible(s.EditorHost)&&
+                Native.InputStamp()==stamp){
+                requested=true;
+                Native.SetForegroundWindow(s.EditorHost);
+             }else if(!focused&&timer.ElapsedMilliseconds>=180&&Native.GetForegroundWindow()==s.EditorHost&&
+                      v.root==s.EditorHost&&!s.Editor.Current.HasKeyboardFocus&&current()&&Native.InputStamp()==stamp){
+                focused=true;s.Editor.SetFocus();
              }
           }
           Thread.Sleep(12);
@@ -386,7 +395,7 @@ namespace SkydiveBridge {
     // this job acquired the target. Allow one immediate correction only
     // when the same owner and input sample still match.
     void ObserveHandoff(PanelView v,ViewState s){
-       if(observedMs>=0||isTest||target==null||submittedAt==0)return;
+       if(observedMs>=0||target==null||submittedAt==0)return;
        try{
           var front=Native.GetForegroundWindow();
           long elapsed=job.Age.ElapsedMilliseconds-submittedAt;
@@ -466,14 +475,32 @@ namespace SkydiveBridge {
        if(!st.Visible&&st.Controls.Count==0)return "hidden";
        return "uncertain";
     }
-    public bool TryStop(){
+    internal bool StopQuestion(int panel,Func<bool> confirm){
+        pid=panel;
+        if(!Native.ActiveDesktop()||!Native.IsSkydive(pid)||!Native.Compatible(pid)||!Native.NormalKeys())return false;
+        if(!TryStop(confirm))return false;
+        var timer=Stopwatch.StartNew();
+        int quiet=0;
+        while(timer.ElapsedMilliseconds<2600){
+            Thread.Sleep(140);
+            var v=PanelView.Get(pid);
+            if(v.pid!=pid||!Native.IsSkydive(pid))return false;
+            var s=ViewState.Capture(v);
+            if(s.Voice||s.Error||!String.IsNullOrEmpty(s.Value))return false;
+            quiet=!s.Busy&&(s.Idle||!s.Visible&&s.Count==0)?quiet+1:0;
+            if(quiet>=2)return true;
+        }
+        return false;
+    }
+    public bool TryStop(){return TryStop(()=>job.Confirm(Job.StopCheck));}
+    bool TryStop(Func<bool> confirm){
         var v=PanelView.Get(pid);
         if(v.pid!=pid)return false;
         var s=ViewState.Capture(v);object ip;
         if(!s.Busy||s.Voice||s.Stop==null||!String.IsNullOrEmpty(s.Value)||
            job.NativeState!=null&&job.NativeState!="pending")return false;
         var stamp=Native.InputStamp();
-        if(!stamp.HasValue||!s.Stop.TryGetCurrentPattern(InvokePattern.Pattern,out ip)||!job.Confirm(Job.StopCheck))return false;
+        if(!stamp.HasValue||!s.Stop.TryGetCurrentPattern(InvokePattern.Pattern,out ip)||!confirm())return false;
         var current=PanelView.Get(pid);
         if(current.pid!=pid||!Native.IsSkydive(pid)||!Native.ActiveDesktop())return false;
         var latest=ViewState.Capture(current);

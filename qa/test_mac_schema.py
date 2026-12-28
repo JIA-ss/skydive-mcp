@@ -59,7 +59,12 @@ class MacSchemaTests(unittest.TestCase):
             schema = tool["inputSchema"]
             self.assertEqual(schema["type"], "object")
             self.assertIs(schema["additionalProperties"], False)
-            self.assertEqual(set(schema["properties"].keys()), allowed[name], name)
+            # Only Windows can stop a stranded native question by its receipt.
+            if name == "skydive_stop":
+                self.assertEqual(allowed[name], {"job_id"})
+                self.assertEqual(schema["properties"], {})
+            else:
+                self.assertEqual(set(schema["properties"].keys()), allowed[name], name)
             expected_req, read = meta[name]
             self.assertEqual(set(schema["required"]), expected_req, name)
             self.assertEqual(

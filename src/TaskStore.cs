@@ -132,6 +132,14 @@ internal sealed class TaskStore : IDisposable {
             return sqlite3_step(stmt)==100&&sqlite3_column_int64(stmt,0)==1;
         }finally{sqlite3_finalize(stmt);}
     }
+    // A continuation can insert a hidden, completed child above a still-active
+    // request. Read only the newest visible state, never its title or prompt.
+    internal bool ActiveTask(){
+        return Scalar(@"SELECT IFNULL((SELECT json_extract(CAST(record AS TEXT),'$.state')
+            FROM tasks WHERE CASE WHEN length(record)<=1048576 AND json_valid(CAST(record AS TEXT))
+            THEN coalesce(json_extract(CAST(record AS TEXT),'$.hidden'),0)=0 ELSE 0 END
+            ORDER BY id DESC LIMIT 1) IN ('active','running','queued'),0)")==1;
+    }
     internal long HighWater() { return Scalar("SELECT IFNULL(MAX(id),0) FROM tasks"); }
     static void Check(int rc) { if(rc!=0) throw new IOException("只读任务库操作失败，SQLite "+rc); }
     IntPtr Prepare(string sql) {

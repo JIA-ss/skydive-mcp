@@ -295,6 +295,8 @@ class Contract(unittest.TestCase):
             schema = tools[tool["name"]]
             self.assertEqual(schema["required"], tool["inputSchema"]["required"])
             keys = set(tool["inputSchema"]["properties"])
+            if sys.platform == "win32" and tool["name"] == "skydive_stop":
+                keys.add("job_id")
             self.assertEqual(keys, schema["properties"].keys())
         self.assertTrue(replies[2]["result"]["isError"])
 

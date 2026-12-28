@@ -90,6 +90,24 @@ namespace SkydiveBridge {
        }finally{
           System.IO.File.Delete(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkydiveWindowsMCP","async-v1",key+".bin"));
        }
+       var now=DateTime.UtcNow;
+       var pendingStop=new Record{Ticket=new Ticket{Row=8},Created=now,Result=new D{
+           {"request_matched",true},{"finished",true},{"submitted",true},{"state","needs_input"},{"reply_state","question"},
+           {"session_mode","live"},{"steer_state","unconfirmed"},{"steer_error","change_during_open"},{"reply_text","Which row?"}}};
+       Check("explicit stop only for a recent pre-write question",QuestionStop.Eligible(pendingStop,now)&&
+             !QuestionStop.Eligible(pendingStop,now.AddMinutes(16))&&!QuestionStop.Eligible(pendingStop,now.AddSeconds(-1)));
+       foreach(string keyName in new[]{"request_matched","finished","submitted","state","reply_state","session_mode","steer_state","steer_error","reply_text"}){
+           object save=pendingStop.Result[keyName];pendingStop.Result.Remove(keyName);
+           Check("question stop requires "+keyName,!QuestionStop.Eligible(pendingStop,now));pendingStop.Result[keyName]=save;
+       }
+       foreach(string failure in new[]{"submitted","draft_possible","commit_changed","draft_changed","unconfirmed"}){
+           pendingStop.Result["steer_error"]=failure;
+           Check("no disconnected stop after "+failure,!QuestionStop.Eligible(pendingStop,now));
+       }
+       pendingStop.Result["steer_error"]="no_editor";pendingStop.Result["reply_text"]="approve permission?";
+       Check("no disconnected stop for a consent question",!QuestionStop.Eligible(pendingStop,now));
+       pendingStop.Result["reply_text"]="Which row?";pendingStop.Result["stop_attempted"]=true;
+       Check("no repeated stop after prior attempt",!QuestionStop.Eligible(pendingStop,now));
        var s=new Sim();
        var r=Run(s,()=>true);
        Check("existing text is not evidence",!s.staged&&!s.submitted&&!(bool)r["verified"]);
@@ -188,6 +206,12 @@ namespace SkydiveBridge {
        var copy=Change.Parse(frame.Frame());
        Check("single bounded message",copy.Number==1&&copy.Text==frame.Text&&copy.Start==frame.Start&&!Change.Fresh(0)&&
           !Change.Fresh(frame.Start-System.Diagnostics.Stopwatch.Frequency*4));
+       var demoGoal=new Requested{Demo=true,Title="Bridge Check 0001",Action="123456",Timeout=35,Tag="0123456789ABCDEF"};
+       Check("demo never assumes focus",!demoGoal.Prompt().Contains("直接键入")&&!Assistant.Payload(demoGoal).ContainsKey("entry_hint"));
+       demoGoal.FocusedEntry=true;demoGoal.CancelTrial=true;
+       Check("demo focus reaches helper without dropping delay or scope",Runner.Bool(Assistant.Payload(demoGoal),"entry_hint")&&
+             demoGoal.Prompt().Contains("直接键入")&&demoGoal.Prompt().Contains("等待 8 秒")&&demoGoal.Prompt().Contains(demoGoal.Title)&&
+             demoGoal.Prompt().Contains(demoGoal.Tag)&&!demoGoal.Prompt().Contains("PASS 0001"));
        var inputGoal=new Requested{Title="Fixture",Pid=1,Action="在名称框填入样例，点击一次验证。",Timeout=30,Tag="0123456789ABCDEF"};
        Check("eligible typing task gets conditional focus context",inputGoal.CanIncludeEntryHint()&&!inputGoal.Prompt().Contains("直接键入"));
        inputGoal.FocusedEntry=true;
